@@ -126,6 +126,43 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
     const video = videoRef.current;
     if (!video || selected < 0 || !options[selected]) return;
     const item = options[selected];
+    // Every deliberate Watch selection requests playback. Preserve sound rather
+    // than silently muting the movie to bypass a browser's autoplay policy.
+    let autoplayRequested = true;
+    let autoplayPending = false;
+    function startSelectedStream() {
+      if (cancelled || !autoplayRequested || autoplayPending || !video.paused) return;
+      if (!video.src && !video.currentSrc) return; // HLS may not be attached yet.
+      autoplayPending = true;
+      try {
+        const attempt = video.play();
+        if (attempt?.then) {
+          attempt.then(() => {
+            autoplayPending = false;
+            autoplayRequested = false;
+            if (!cancelled) setMessage("");
+          }).catch(err => {
+            autoplayPending = false;
+            if (cancelled) return;
+            if (err?.name === "NotAllowedError") {
+              autoplayRequested = false; // Avoid endlessly retrying a blocked play.
+              setMessage("Your browser blocked automatic playback. Press Play to start.");
+            }
+            // AbortError can occur during source transitions; a readiness
+            // event will retry if the current source is still selected.
+          });
+        } else {
+          autoplayPending = false;
+          autoplayRequested = false;
+        }
+      } catch (err) {
+        autoplayPending = false;
+        if (!cancelled && err?.name === "NotAllowedError") {
+          autoplayRequested = false;
+          setMessage("Your browser blocked automatic playback. Press Play to start.");
+        }
+      }
+    }
     setMessage(""); setError(""); setSubtitleError(""); setMenu(null);
     setPlaying(false); setCurrentTime(0); setDuration(0); setControlsVisible(true);
     seekGestureRef.current = false; setSeekPreview(null); setBufferedEnd(0);
@@ -174,6 +211,9 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
 
     const trackEvents = ["loadedmetadata", "loadeddata"];
     trackEvents.forEach(event => video.addEventListener(event, syncTracks));
+    // Also start when native media becomes ready, including HLS on Safari.
+    const autoplayEvents = ["loadedmetadata", "canplay"];
+    autoplayEvents.forEach(event => video.addEventListener(event, startSelectedStream));
     const nativeAudio = video.audioTracks;
     const nativeText = video.textTracks;
     nativeAudio?.addEventListener?.("addtrack", syncTracks);
@@ -188,6 +228,7 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
         const isHls = item.format === "HLS" || /\.m3u8(?:[?#]|$)/i.test(item.url);
         if (isHls && video.canPlayType("application/vnd.apple.mpegurl")) {
           video.src = item.url;
+          startSelectedStream();
         } else if (isHls) {
           const { default: Hls } = await import("hls.js");
           if (cancelled) return;
@@ -200,10 +241,13 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
           hls.on(Hls.Events.ERROR, (_event, data) => {
             if (data.fatal && !cancelled) setError("Unable to play this stream. The source may block browser access or use unsupported codecs.");
           });
+          // HLS.js needs its manifest and media attached before play().
+          hls.on(Hls.Events.MANIFEST_PARSED, startSelectedStream);
           hls.loadSource(item.url);
           hls.attachMedia(video);
         } else {
           video.src = item.url;
+          startSelectedStream();
         }
       } catch {
         if (!cancelled) setError("Couldn't initialize this browser player.");
@@ -213,6 +257,7 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
     return () => {
       cancelled = true;
       trackEvents.forEach(event => video.removeEventListener(event, syncTracks));
+      autoplayEvents.forEach(event => video.removeEventListener(event, startSelectedStream));
       nativeAudio?.removeEventListener?.("addtrack", syncTracks);
       nativeAudio?.removeEventListener?.("removetrack", syncTracks);
       nativeAudio?.removeEventListener?.("change", syncTracks);
@@ -496,7 +541,7 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
           )}
           <video
             ref={videoRef} className={selected < 0 ? "test-stream-video-hidden" : "test-stream-video"}
-            playsInline preload="metadata" onError={onVideoError} aria-label="Movie playback"
+            playsInline autoPlay preload="auto" onError={onVideoError} aria-label="Movie playback"
             onClick={() => { if (selected >= 0) { togglePlayback(); revealControls(); } }}
             onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
             onTimeUpdate={event => { if (!seekGestureRef.current) setCurrentTime(event.currentTarget.currentTime); }}
@@ -633,7 +678,12 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
         {loading && <p className="test-stream-help">Loading streams…</p>}
         {!loading && !options.length && !error && <p className="test-stream-help">No streams available for this selection.</p>}
         <div className="test-stream-source-list">
-          {options.map((item, i) => <button type="button" key={`${i}-${item.url}`} onClick={() => setSelected(i)} className={`test-stream-source ${selected === i ? "is-selected" : ""}`} aria-pressed={selected === i}>
+          {options.map((item, i) => <button type="button" key={`${i}-${item.url}`} onClick={() => {
+            if (selected === i) {
+              // Re-selecting the same Watch option should resume a paused film.
+              videoRef.current?.play().catch(() => setMessage("Press Play to start this stream."));
+            } else setSelected(i);
+          }} className={`test-stream-source ${selected === i ? "is-selected" : ""}`} aria-pressed={selected === i}>
             <span className="test-stream-source-play">▶</span>
             <span><strong>{item.label}</strong><small>{item.quality} · {item.format}</small></span>
             <span className="test-stream-source-arrow">›</span>
