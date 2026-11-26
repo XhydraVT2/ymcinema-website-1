@@ -5,10 +5,10 @@ import { useState } from "react";
 
 const LINKS = [
   { href: "/", label: "Home", on: (p) => p === "/" },
-  { href: "/browse/bollywood-latest", label: "Bollywood", on: (p) => p.startsWith("/browse/bollywood") },
-  { href: "/browse/hollywood-trending", label: "Hollywood", on: (p) => p.startsWith("/browse/hollywood") },
-  { href: "/browse/hindi-series", label: "Series", on: (p) => p.startsWith("/browse/hindi-series") },
-  { href: "/browse/tv-trending", label: "TV Shows", on: (p) => p.startsWith("/browse/tv") || p.startsWith("/tv/") },
+  { href: "/bollywood", label: "Bollywood", on: (p) => p === "/bollywood" || p.startsWith("/browse/bollywood") },
+  { href: "/hollywood", label: "Hollywood", on: (p) => p === "/hollywood" || p.startsWith("/browse/hollywood") },
+  { href: "/series", label: "Series", on: (p) => p === "/series" || p.startsWith("/browse/hindi-series") },
+  { href: "/tv-shows", label: "TV Shows", on: (p) => p === "/tv-shows" || p.startsWith("/browse/tv") || p.startsWith("/tv/") },
   { href: "/anime", label: "Anime", on: (p) => p === "/anime" || p.startsWith("/anime/") || p.startsWith("/browse/anime-") },
   { href: "/music", label: "Music", on: (p) => p.startsWith("/music") },
   

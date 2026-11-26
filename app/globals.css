@@ -1184,7 +1184,7 @@ html, body { scroll-behavior: auto !important; overscroll-behavior-y: auto; }
 .ym-player-menu-item b{font-size:17px;font-weight:500;color:#ff7999}
 .ym-player-menu-heading{padding:12px 15px 5px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:#8e96a9;border-top:1px solid #ffffff1c}
 .ym-player-menu-note{padding:8px 15px 18px;font-size:12px;line-height:1.5;color:#a9afbd}
-.ym-player video::cue{color:white;background:rgba(0,0,0,.7);text-shadow:0 1px 3px black}
+.ym-player video::cue{color:#fff;background-color:transparent!important;text-shadow:0 1px 2px #000,0 2px 4px rgba(0,0,0,.85),1px 0 2px #000,-1px 0 2px #000}
 @media(max-width:600px){.ym-player-controls{padding:7px 9px;gap:4px}.ym-player-icon{width:29px;height:32px;font-size:18px}.ym-player-clock{font-size:10px}.ym-player-volume{display:none}.ym-player-settings{right:9px;bottom:52px;max-height:65%;width:min(282px,calc(100% - 18px))}}
 
 /* YMCINEMA CINEMATIC PLAYER v3 — lightweight playback overlay. */
@@ -1245,8 +1245,22 @@ html, body { scroll-behavior: auto !important; overscroll-behavior-y: auto; }
 .ym-player-settings .ym-player-menu-item{padding:13px 16px;font-size:13px}
 .ym-player-settings .ym-player-menu-item.is-active{color:#ff607b}
 .ym-player-skip-toast{position:absolute;z-index:4;top:22%;left:50%;transform:translateX(-50%);padding:8px 15px;border-radius:20px;color:#fff;background:rgba(24,24,27,.9);font-weight:800;font-size:13px;pointer-events:none}
-.ym-player .test-stream-video::cue{color:#fff;background:rgba(0,0,0,.63);text-shadow:0 1px 4px #000}
+/* Movie-theater-style subtitles: white lettering, soft outline; never a dark box. */
+.ym-player .test-stream-video::cue,
+.ym-player .test-stream-video::cue(*){
+  color:#fff;
+  background-color:transparent!important;
+  text-shadow:0 1px 2px #000,0 2px 4px rgba(0,0,0,.85),1px 0 2px #000,-1px 0 2px #000;
+}
 @media(max-width:730px){.ym-player-top{padding:14px 16px}.ym-player-brand{font-size:13px}.ym-player-now strong{font-size:11px}.ym-player-bottom{padding:0 12px 8px}.ym-player-center{gap:14px}.ym-player-center-action{width:47px;height:47px}.ym-player-center-action svg{width:31px;height:31px}.ym-player-center-play{height:58px;width:58px}.ym-player-center-play svg{width:33px;height:33px}.ym-player-toolbar-left,.ym-player-toolbar-right{gap:4px}.ym-player-tool{min-height:34px;min-width:34px;padding:4px}.ym-player-captions span{font-size:11px}.ym-player-volume{display:none}.ym-player-toolbar-time{display:none}.ym-player-settings{bottom:80px;right:8px;max-height:68%}}
 @media(max-width:390px){.ym-player-now{display:none}.ym-player-captions span{display:none}.ym-player-center-action{width:39px;height:39px}.ym-player-center-play{width:49px;height:49px}.ym-player-bottom{padding-bottom:6px}.ym-player-times{font-size:9px}.ym-player-skip-tool{min-width:30px}}
 @media(hover:none){.ym-player-center-action:hover{transform:none}.ym-player-center-action:active{transform:scale(.95)}}
 @media(prefers-reduced-motion:reduce){.ym-player-ui,.ym-player-center-action,.ym-player-tool{transition:none}}
+
+/* Dedicated cinematic section homepages, consistent with the Anime discovery layout. */
+.section-home-intro{padding:clamp(12px,2vw,28px) 0 clamp(4px,1vw,12px);max-width:1000px}
+.section-home-intro .eyebrow{margin-bottom:9px}
+.section-home-intro h1{font-size:clamp(34px,4.5vw,66px);line-height:1.03;letter-spacing:-.045em;font-weight:850;margin:0 0 12px;color:#fafafa}
+.section-home-intro>p:last-child{font-size:clamp(14px,1.5vw,17px);color:var(--muted,#a0a0ac);margin:0}
+.section-home .genre-section .sec-head{scroll-margin-top:110px}
+@media(max-width:640px){.section-home-intro{padding:20px 0 5px}.section-home-intro h1{font-size:36px}}
