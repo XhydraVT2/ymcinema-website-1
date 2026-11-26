@@ -22,11 +22,36 @@ function clock(value) {
   return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}` : `${minutes}:${seconds}`;
 }
 
+function PlayerIcon({ name, size = 24 }) {
+  const common = { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true };
+  const paths = {
+    play: <path d="m8 5 12 7-12 7z" fill="currentColor" stroke="none" />,
+    pause: <><rect x="6" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/><rect x="14" y="5" width="4" height="14" rx="1" fill="currentColor" stroke="none"/></>,
+    back: <><path d="M3 9a9 9 0 1 1 1.3 7"/><path d="M3 3v6h6"/></>,
+    forward: <><path d="M21 9a9 9 0 1 0-1.3 7"/><path d="M21 3v6h-6"/></>,
+    volume: <><path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15 9a5 5 0 0 1 0 6"/><path d="M18 6a9 9 0 0 1 0 12"/></>,
+    mute: <><path d="M11 5 6 9H3v6h3l5 4z"/><path d="m16 9 5 6m0-6-5 6"/></>,
+    expand: <><path d="M8 3H3v5m0-5 6 6M16 3h5v5m0-5-6 6M8 21H3v-5m0 5 6-6m7 6h5v-5m0 5-6-6"/></>,
+    shrink: <><path d="M9 9H3m6 0V3M3 3l6 6m6 0h6m-6 0V3m6 0-6 6M9 15H3m6 0v6m-6 0 6-6m6 0h6m-6 0v6m6 0-6-6"/></>,
+    captions: <><rect x="2" y="4" width="20" height="15" rx="3"/><path d="M7 10h4m2 0h4M7 14h4m2 0h4"/></>,
+    arrow: <path d="m9 18 6-6-6-6"/>,
+    check: <path d="m5 12 4 4L19 6"/>,
+    close: <path d="M5 5 19 19M19 5 5 19"/>,
+    chevronLeft: <path d="m15 18-6-6 6-6"/>,
+  };
+  return <svg {...common}>{paths[name] || null}</svg>;
+}
+
 export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
   const videoRef = useRef(null);
   const playerRef = useRef(null);
   const hlsRef = useRef(null);
   const externalTrackRef = useRef(null);
+  const hideControlsTimer = useRef(null);
+  const skipToastTimer = useRef(null);
+  // Mouse movement is tracked separately so subtitle cue updates and layout
+  // repaints never count as user activity and don't wake the controls.
+  const lastPointerRef = useRef(null);
   const [audioTracks, setAudioTracks] = useState([]);
   const [subtitleTracks, setSubtitleTracks] = useState([]);
   const [externalSubtitles, setExternalSubtitles] = useState([]);
@@ -41,6 +66,8 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(1);
   const [fullscreen, setFullscreen] = useState(false);
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const [skipToast, setSkipToast] = useState("");
   const [options, setOptions] = useState([]);
   const [selected, setSelected] = useState(-1);
   const [loading, setLoading] = useState(true);
@@ -97,7 +124,8 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
     if (!video || selected < 0 || !options[selected]) return;
     const item = options[selected];
     setMessage(""); setError(""); setSubtitleError(""); setMenu(null);
-    setPlaying(false); setCurrentTime(0); setDuration(0);
+    setPlaying(false); setCurrentTime(0); setDuration(0); setControlsVisible(true);
+    lastPointerRef.current = null;
     video.pause(); video.removeAttribute("src"); video.load();
     if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
     if (externalTrackRef.current) {
@@ -298,17 +326,127 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
     if (selected >= 0) setError("This stream isn't browser-compatible, can't be reached, or doesn't allow playback here. Try another Watch option.");
   }
 
+  // Keep controls visible while paused or while a selection menu is open.
+  // Once a movie is playing, fade the overlays away after a short idle period.
+  function handlePointerMove(event) {
+    if (event.pointerType === "touch") return;
+    const next = { x: event.clientX, y: event.clientY };
+    const last = lastPointerRef.current;
+    if (!last || Math.hypot(next.x - last.x, next.y - last.y) >= 3) {
+      lastPointerRef.current = next;
+      revealControls();
+    }
+  }
+
+  function revealControls() {
+    setControlsVisible(true);
+    window.clearTimeout(hideControlsTimer.current);
+    if (videoRef.current && !videoRef.current.paused && !menu) {
+      hideControlsTimer.current = window.setTimeout(() => setControlsVisible(false), 3200);
+    }
+  }
+
+  useEffect(() => {
+    window.clearTimeout(hideControlsTimer.current);
+    if (playing && !menu && selected >= 0) {
+      hideControlsTimer.current = window.setTimeout(() => setControlsVisible(false), 3200);
+    } else {
+      setControlsVisible(true);
+    }
+    return () => window.clearTimeout(hideControlsTimer.current);
+  }, [playing, menu, selected]);
+
+  useEffect(() => () => {
+    window.clearTimeout(hideControlsTimer.current);
+    window.clearTimeout(skipToastTimer.current);
+  }, []);
+
+  function skipBy(seconds) {
+    const video = videoRef.current;
+    if (!video || selected < 0) return;
+    const availableEnd = Number.isFinite(video.duration) && video.duration > 0
+      ? video.duration
+      : (video.seekable.length ? video.seekable.end(video.seekable.length - 1) : null);
+    if (availableEnd == null) return;
+    const start = video.seekable.length ? video.seekable.start(0) : 0;
+    const target = Math.max(start, Math.min(availableEnd, (Number.isFinite(video.currentTime) ? video.currentTime : start) + seconds));
+    video.currentTime = target;
+    setCurrentTime(target);
+    setSkipToast(seconds > 0 ? "+10s" : "−10s");
+    window.clearTimeout(skipToastTimer.current);
+    skipToastTimer.current = window.setTimeout(() => setSkipToast(""), 850);
+    revealControls();
+  }
+
+  function toggleMute() {
+    const video = videoRef.current;
+    if (video) { video.muted = !video.muted; setMuted(video.muted); }
+    revealControls();
+  }
+
+  // Scope shortcuts to the active watch page, with no interference to text
+  // inputs, buttons, menus, or other interactive parts of the website.
+  useEffect(() => {
+    if (selected < 0) return;
+    const onKeyDown = event => {
+      if (event.altKey || event.ctrlKey || event.metaKey) return;
+      const element = event.target;
+      if (element?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(element?.tagName)) return;
+      const wrap = playerRef.current;
+      const root = wrap?.closest(".test-stream-layout");
+      if (!wrap || !root) return;
+      const active = document.activeElement;
+      const elsewhere = active && active !== document.body && active !== document.documentElement && !root.contains(active);
+      if (elsewhere && document.fullscreenElement !== wrap) return;
+      const box = wrap.getBoundingClientRect();
+      if (document.fullscreenElement !== wrap && (box.bottom <= 0 || box.top >= window.innerHeight)) return;
+      const onButton = element?.tagName === "BUTTON" || element?.tagName === "A";
+      switch (event.code) {
+        case "Space":
+        case "KeyK":
+          // Focused buttons need their native Space/Enter behavior, not two toggles.
+          if (onButton || event.repeat) return;
+          event.preventDefault(); togglePlayback(); revealControls(); break;
+        case "ArrowLeft":
+          event.preventDefault(); skipBy(-10); break;
+        case "ArrowRight":
+          event.preventDefault(); skipBy(10); break;
+        case "KeyF":
+          if (onButton) return;
+          event.preventDefault(); toggleFullscreen(); revealControls(); break;
+        case "KeyM":
+          if (onButton) return;
+          event.preventDefault(); toggleMute(); break;
+        case "Escape":
+          if (menu) { event.preventDefault(); setMenu(null); revealControls(); }
+          break;
+        default: break;
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selected, menu, options, playing]);
+
   return (
     <section className="test-stream-layout" aria-label="More streaming options">
       <div className="test-stream-main">
-        <div className="test-stream-video-wrap ym-player" ref={playerRef}>
+        <div
+          className="test-stream-video-wrap ym-player"
+          ref={playerRef}
+          tabIndex={selected >= 0 ? 0 : -1}
+          onPointerMove={selected >= 0 ? handlePointerMove : undefined}
+          onPointerLeave={() => { lastPointerRef.current = null; }}
+          onPointerDown={selected >= 0 ? revealControls : undefined}
+          onFocusCapture={selected >= 0 ? revealControls : undefined}
+          aria-label="YMCINEMA video player; Space play or pause, arrow keys skip ten seconds"
+        >
           {selected < 0 && (
             <div className="test-stream-idle"><span className="test-stream-idle-icon">▶</span><h2>Choose a stream</h2><p>Select a Watch option to start watching.</p></div>
           )}
           <video
             ref={videoRef} className={selected < 0 ? "test-stream-video-hidden" : "test-stream-video"}
-            playsInline preload="metadata" onError={onVideoError} aria-label="YMCINEMA video player"
-            onClick={() => { if (selected >= 0) togglePlayback(); }}
+            playsInline preload="metadata" onError={onVideoError} aria-label="Movie playback"
+            onClick={() => { if (selected >= 0) { togglePlayback(); revealControls(); } }}
             onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
             onTimeUpdate={event => setCurrentTime(event.currentTarget.currentTime)}
             onDurationChange={event => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
@@ -316,56 +454,92 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
           />
           {selected >= 0 && (
             <>
-              <div className="ym-player-shade" aria-hidden="true" />
-              {menu && (
-                <div className="ym-player-settings" role="group" aria-label="Player settings">
-                  <div className="ym-player-menu-title">
-                    {menu !== "root" && <button type="button" onClick={() => setMenu("root")} aria-label="Back to player settings">‹</button>}
-                    <strong>{menu === "root" ? "Playback settings" : menu === "audio" ? "Audio" : "Subtitles"}</strong>
-                    <button type="button" onClick={() => setMenu(null)} aria-label="Close settings">×</button>
-                  </div>
-                  {menu === "root" && (
-                    <>
-                      <button className="ym-player-menu-item" type="button" onClick={() => setMenu("audio")}>
-                        <span>Audio <small>{audioTracks.find(track => track.key === audioChoice)?.label || "Default"}</small></span><b>›</b>
-                      </button>
-                      <button className="ym-player-menu-item" type="button" onClick={() => setMenu("subtitles")}>
-                        <span>Subtitles <small>{subtitleChoice === "off" ? "Off" : subtitleTracks.find(track => track.key === subtitleChoice)?.label || externalSubtitles.find(track => `external:${track.index}` === subtitleChoice)?.label || "On"}</small></span><b>›</b>
-                      </button>
-                    </>
-                  )}
-                  {menu === "audio" && (
-                    <>
-                      {!audioTracks.length && <button className="ym-player-menu-item is-active" type="button" onClick={() => chooseAudio("default")}><span>Track 1 (Default)</span><b>✓</b></button>}
-                      {audioTracks.map(track => (
-                        <button className={`ym-player-menu-item ${audioChoice === track.key ? "is-active" : ""}`} type="button" key={track.key} onClick={() => chooseAudio(track.key)}><span>{track.label}</span><b>{audioChoice === track.key ? "✓" : ""}</b></button>
-                      ))}
-                    </>
-                  )}
-                  {menu === "subtitles" && (
-                    <>
-                      <button className={`ym-player-menu-item ${subtitleChoice === "off" ? "is-active" : ""}`} type="button" onClick={() => chooseSubtitle("off")}><span>Off</span><b>{subtitleChoice === "off" ? "✓" : ""}</b></button>
-                      {subtitleTracks.map(track => (
-                        <button className={`ym-player-menu-item ${subtitleChoice === track.key ? "is-active" : ""}`} type="button" key={track.key} onClick={() => chooseSubtitle(track.key)}><span>{track.label}</span><b>{subtitleChoice === track.key ? "✓" : ""}</b></button>
-                      ))}
-                      {externalSubtitles.length > 0 && <div className="ym-player-menu-heading">Additional subtitles</div>}
-                      {externalSubtitles.map(track => (
-                        <button className={`ym-player-menu-item ${subtitleChoice === `external:${track.index}` ? "is-active" : ""}`} type="button" key={track.index} onClick={() => chooseSubtitle(`external:${track.index}`)}><span>{track.label}</span><b>{subtitleChoice === `external:${track.index}` ? "✓" : ""}</b></button>
-                      ))}
-                      {!subtitleTracks.length && !externalSubtitles.length && <p className="ym-player-menu-note">{loadingSubtitles ? "Looking for subtitles…" : "No selectable subtitles found for this title."}</p>}
-                    </>
-                  )}
+              <div className={`ym-player-ui ${(controlsVisible || !playing || menu) ? "is-visible" : ""}`}>
+                <div className="ym-player-gradient" aria-hidden="true" />
+                <div className="ym-player-top">
+                  <div className="ym-player-brand">YM<span>CINEMA</span></div>
+                  <div className="ym-player-now"><small>NOW PLAYING</small><strong>{options[selected]?.label || "Your movie"}</strong></div>
+                  <div className="ym-player-top-end">Enjoy the show</div>
                 </div>
-              )}
-              <div className="ym-player-controls" aria-label="Video controls">
-                <button type="button" className="ym-player-icon" onClick={togglePlayback} aria-label={playing ? "Pause" : "Play"}>{playing ? "❚❚" : "▶"}</button>
-                <span className="ym-player-clock">{clock(currentTime)} <span>/ {clock(duration)}</span></span>
-                <input className="ym-player-progress" type="range" aria-label="Seek video" min="0" max={duration || 1} step="0.1" value={Math.min(currentTime, duration || 1)} onChange={event => seek(event.target.value)} disabled={!duration} />
-                <button type="button" className="ym-player-icon" onClick={() => { const video = videoRef.current; if (video) { video.muted = !video.muted; setMuted(video.muted); } }} aria-label={muted ? "Unmute" : "Mute"}>{muted || !volume ? "🔇" : "🔊"}</button>
-                <input className="ym-player-volume" type="range" aria-label="Volume" min="0" max="1" step="0.05" value={muted ? 0 : volume} onChange={event => changeVolume(event.target.value)} />
-                <button type="button" className={`ym-player-icon ${menu ? "is-active" : ""}`} onClick={() => setMenu(menu ? null : "root")} aria-label="Audio and subtitles settings" aria-expanded={Boolean(menu)}>⚙</button>
-                <button type="button" className="ym-player-icon" onClick={toggleFullscreen} aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}>{fullscreen ? "⤡" : "⛶"}</button>
+                <div className="ym-player-center" aria-label="Playback">
+                  <button type="button" className="ym-player-center-action" onClick={() => skipBy(-10)} aria-label="Rewind 10 seconds" title="Rewind 10 seconds (←)">
+                    <PlayerIcon name="back" size={43} /><span>10</span>
+                  </button>
+                  <button type="button" className="ym-player-center-action ym-player-center-play" onClick={() => { togglePlayback(); revealControls(); }} aria-label={playing ? "Pause" : "Play"} title="Play / Pause (Space)">
+                    <PlayerIcon name={playing ? "pause" : "play"} size={40} />
+                  </button>
+                  <button type="button" className="ym-player-center-action" onClick={() => skipBy(10)} aria-label="Forward 10 seconds" title="Forward 10 seconds (→)">
+                    <PlayerIcon name="forward" size={43} /><span>10</span>
+                  </button>
+                </div>
+                <div className="ym-player-bottom">
+                  <div className="ym-player-timeline">
+                    <input
+                      className="ym-player-progress" type="range" aria-label="Seek video"
+                      min="0" max={duration || 1} step="0.1"
+                      value={Math.min(Math.max(currentTime, 0), duration || 1)}
+                      style={{ "--ym-played": `${duration ? Math.min(100, currentTime / duration * 100) : 0}%` }}
+                      onChange={event => { seek(event.target.value); revealControls(); }} disabled={!duration}
+                    />
+                    <div className="ym-player-times"><span>{clock(currentTime)}</span><span>{duration ? `−${clock(Math.max(0, duration - currentTime))}` : "0:00"}</span></div>
+                  </div>
+                  <div className="ym-player-toolbar" aria-label="Video controls">
+                    <div className="ym-player-toolbar-left">
+                      <button type="button" className="ym-player-tool" onClick={() => { togglePlayback(); revealControls(); }} aria-label={playing ? "Pause" : "Play"} title="Play / Pause (Space)"><PlayerIcon name={playing ? "pause" : "play"} size={21}/></button>
+                      <button type="button" className="ym-player-tool" onClick={toggleMute} aria-label={muted ? "Unmute" : "Mute"} title="Mute / Unmute (M)"><PlayerIcon name={muted || !volume ? "mute" : "volume"} size={21}/></button>
+                      <input className="ym-player-volume" type="range" aria-label="Volume" min="0" max="1" step="0.05" value={muted ? 0 : volume} onChange={event => { changeVolume(event.target.value); revealControls(); }} />
+                      <span className="ym-player-toolbar-time">{clock(currentTime)} <i>/</i> {clock(duration)}</span>
+                    </div>
+                    <div className="ym-player-toolbar-right">
+                      <button type="button" className={`ym-player-tool ym-player-captions ${menu ? "is-active" : ""}`} onClick={() => { setMenu(menu ? null : "root"); setControlsVisible(true); }} aria-label="Audio and subtitles" aria-expanded={Boolean(menu)} title="Audio and subtitles">
+                        <PlayerIcon name="captions" size={23}/><span>Audio &amp; Subtitles</span>
+                      </button>
+                      <button type="button" className="ym-player-tool" onClick={() => { toggleFullscreen(); revealControls(); }} aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"} title="Fullscreen (F)"><PlayerIcon name={fullscreen ? "shrink" : "expand"} size={21}/></button>
+                    </div>
+                  </div>
+                </div>
+                {menu && (
+                  <div className="ym-player-settings" role="group" aria-label="Player settings">
+                    <div className="ym-player-menu-title">
+                      {menu !== "root" && <button type="button" onClick={() => setMenu("root")} aria-label="Back to player settings"><PlayerIcon name="chevronLeft" size={19}/></button>}
+                      <strong>{menu === "root" ? "Audio & Subtitles" : menu === "audio" ? "Audio" : "Subtitles"}</strong>
+                      <button type="button" onClick={() => setMenu(null)} aria-label="Close settings"><PlayerIcon name="close" size={19}/></button>
+                    </div>
+                    {menu === "root" && (
+                      <>
+                        <button className="ym-player-menu-item" type="button" onClick={() => setMenu("audio")}>
+                          <span>Audio <small>{audioTracks.find(track => track.key === audioChoice)?.label || "Default"}</small></span><PlayerIcon name="arrow" size={18}/>
+                        </button>
+                        <button className="ym-player-menu-item" type="button" onClick={() => setMenu("subtitles")}>
+                          <span>Subtitles <small>{subtitleChoice === "off" ? "Off" : subtitleTracks.find(track => track.key === subtitleChoice)?.label || externalSubtitles.find(track => `external:${track.index}` === subtitleChoice)?.label || "On"}</small></span><PlayerIcon name="arrow" size={18}/>
+                        </button>
+                      </>
+                    )}
+                    {menu === "audio" && (
+                      <>
+                        {!audioTracks.length && <button className="ym-player-menu-item is-active" type="button" onClick={() => chooseAudio("default")}><span>Track 1 (Default)</span><PlayerIcon name="check" size={18}/></button>}
+                        {audioTracks.map(track => (
+                          <button className={`ym-player-menu-item ${audioChoice === track.key ? "is-active" : ""}`} type="button" key={track.key} onClick={() => chooseAudio(track.key)}><span>{track.label}</span>{audioChoice === track.key && <PlayerIcon name="check" size={18}/>}</button>
+                        ))}
+                      </>
+                    )}
+                    {menu === "subtitles" && (
+                      <>
+                        <button className={`ym-player-menu-item ${subtitleChoice === "off" ? "is-active" : ""}`} type="button" onClick={() => chooseSubtitle("off")}><span>Off</span>{subtitleChoice === "off" && <PlayerIcon name="check" size={18}/>}</button>
+                        {subtitleTracks.map(track => (
+                          <button className={`ym-player-menu-item ${subtitleChoice === track.key ? "is-active" : ""}`} type="button" key={track.key} onClick={() => chooseSubtitle(track.key)}><span>{track.label}</span>{subtitleChoice === track.key && <PlayerIcon name="check" size={18}/>}</button>
+                        ))}
+                        {externalSubtitles.length > 0 && <div className="ym-player-menu-heading">Additional subtitles</div>}
+                        {externalSubtitles.map(track => (
+                          <button className={`ym-player-menu-item ${subtitleChoice === `external:${track.index}` ? "is-active" : ""}`} type="button" key={track.index} onClick={() => chooseSubtitle(`external:${track.index}`)}><span>{track.label}</span>{subtitleChoice === `external:${track.index}` && <PlayerIcon name="check" size={18}/>}</button>
+                        ))}
+                        {!subtitleTracks.length && !externalSubtitles.length && <p className="ym-player-menu-note">{loadingSubtitles ? "Looking for subtitles…" : "No selectable subtitles found for this title."}</p>}
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
+              {skipToast && <div className="ym-player-skip-toast" aria-live="polite">{skipToast}</div>}
             </>
           )}
         </div>
