@@ -49,6 +49,7 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
   const externalTrackRef = useRef(null);
   const hideControlsTimer = useRef(null);
   const skipToastTimer = useRef(null);
+  const seekGestureRef = useRef(false);
   // Mouse movement is tracked separately so subtitle cue updates and layout
   // repaints never count as user activity and don't wake the controls.
   const lastPointerRef = useRef(null);
@@ -63,6 +64,8 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
+  const [seekPreview, setSeekPreview] = useState(null);
+  const [bufferedEnd, setBufferedEnd] = useState(0);
   const [muted, setMuted] = useState(false);
   const [volume, setVolume] = useState(1);
   const [fullscreen, setFullscreen] = useState(false);
@@ -125,6 +128,7 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
     const item = options[selected];
     setMessage(""); setError(""); setSubtitleError(""); setMenu(null);
     setPlaying(false); setCurrentTime(0); setDuration(0); setControlsVisible(true);
+    seekGestureRef.current = false; setSeekPreview(null); setBufferedEnd(0);
     lastPointerRef.current = null;
     video.pause(); video.removeAttribute("src"); video.load();
     if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
@@ -298,11 +302,58 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
     else video.pause();
   }
 
+  // Seeking is independent of the player controls overlay. A full-size range
+  // target allows click-anywhere seeking; a drag previews locally and only
+  // commits the new position on release (avoids dozens of network seeks).
   function seek(value) {
     const video = videoRef.current;
-    if (!video || !Number.isFinite(video.duration)) return;
-    video.currentTime = Number(value);
-    setCurrentTime(video.currentTime);
+    if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return;
+    const target = Math.max(0, Math.min(video.duration, Number(value)));
+    if (!Number.isFinite(target)) return;
+    try {
+      video.currentTime = target;
+      setCurrentTime(target);
+    } catch { /* Certain providers cannot seek until enough data is loaded. */ }
+  }
+
+  function progressTimeAt(event) {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    if (!duration || !bounds.width) return null;
+    return Math.max(0, Math.min(duration, ((event.clientX - bounds.left) / bounds.width) * duration));
+  }
+
+  function progressPointerDown(event) {
+    if (event.pointerType === "mouse" && event.button !== 0) return;
+    const target = progressTimeAt(event);
+    if (target === null) return;
+    seekGestureRef.current = true;
+    setSeekPreview(target);
+    seek(target); // Jump immediately when clicking anywhere on the timeline.
+    revealControls();
+  }
+
+  function progressPointerUp(event) {
+    if (!seekGestureRef.current) return;
+    const target = progressTimeAt(event);
+    seekGestureRef.current = false;
+    if (target !== null) seek(target);
+    setSeekPreview(null);
+    revealControls();
+  }
+
+  function progressChange(event) {
+    const target = Number(event.target.value);
+    if (seekGestureRef.current) setSeekPreview(target);
+    else seek(target); // Keyboard and assistive technology still seek normally.
+    revealControls();
+  }
+
+  function syncBuffered() {
+    const video = videoRef.current;
+    if (!video || !video.buffered?.length) return;
+    try {
+      setBufferedEnd(video.buffered.end(video.buffered.length - 1));
+    } catch { /* Buffered ranges can change during source transitions. */ }
   }
 
   function changeVolume(value) {
@@ -448,7 +499,8 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
             playsInline preload="metadata" onError={onVideoError} aria-label="Movie playback"
             onClick={() => { if (selected >= 0) { togglePlayback(); revealControls(); } }}
             onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
-            onTimeUpdate={event => setCurrentTime(event.currentTarget.currentTime)}
+            onTimeUpdate={event => { if (!seekGestureRef.current) setCurrentTime(event.currentTarget.currentTime); }}
+            onProgress={syncBuffered}
             onDurationChange={event => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
             onVolumeChange={event => { setVolume(event.currentTarget.volume); setMuted(event.currentTarget.muted); }}
           />
@@ -458,8 +510,7 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
                 <div className="ym-player-gradient" aria-hidden="true" />
                 <div className="ym-player-top">
                   <div className="ym-player-brand">YM<span>CINEMA</span></div>
-                  <div className="ym-player-now"><small>NOW PLAYING</small><strong>{options[selected]?.label || "Your movie"}</strong></div>
-                  <div className="ym-player-top-end">Enjoy the show</div>
+                  <div className="ym-player-now"><strong>{options[selected]?.label || "Your movie"}</strong></div>
                 </div>
                 <div className="ym-player-center" aria-label="Playback">
                   <button type="button" className="ym-player-center-action" onClick={() => skipBy(-10)} aria-label="Rewind 10 seconds" title="Rewind 10 seconds (←)">
@@ -474,21 +525,36 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
                 </div>
                 <div className="ym-player-bottom">
                   <div className="ym-player-timeline">
-                    <input
-                      className="ym-player-progress" type="range" aria-label="Seek video"
-                      min="0" max={duration || 1} step="0.1"
-                      value={Math.min(Math.max(currentTime, 0), duration || 1)}
-                      style={{ "--ym-played": `${duration ? Math.min(100, currentTime / duration * 100) : 0}%` }}
-                      onChange={event => { seek(event.target.value); revealControls(); }} disabled={!duration}
-                    />
-                    <div className="ym-player-times"><span>{clock(currentTime)}</span><span>{duration ? `−${clock(Math.max(0, duration - currentTime))}` : "0:00"}</span></div>
+                    <div
+                      className="ym-player-progress-shell"
+                      style={{
+                        "--ym-played": `${duration ? Math.min(100, ((seekPreview ?? currentTime) / duration) * 100) : 0}%`,
+                        "--ym-buffered": `${duration ? Math.min(100, (bufferedEnd / duration) * 100) : 0}%`,
+                      }}
+                    >
+                      <span className="ym-player-progress-rail" aria-hidden="true" />
+                      <input
+                        className="ym-player-progress" type="range" aria-label="Seek video"
+                        aria-valuetext={`${clock(seekPreview ?? currentTime)} of ${clock(duration)}`}
+                        min="0" max={duration || 1} step="0.1"
+                        value={Math.min(Math.max(seekPreview ?? currentTime, 0), duration || 1)}
+                        onPointerDown={progressPointerDown}
+                        onPointerUp={progressPointerUp}
+                        onPointerCancel={() => { seekGestureRef.current = false; setSeekPreview(null); }}
+                        onChange={progressChange}
+                        disabled={!duration}
+                      />
+                    </div>
+                    <div className="ym-player-times"><span>{clock(seekPreview ?? currentTime)}</span><span>{clock(duration)}</span></div>
                   </div>
                   <div className="ym-player-toolbar" aria-label="Video controls">
                     <div className="ym-player-toolbar-left">
-                      <button type="button" className="ym-player-tool" onClick={() => { togglePlayback(); revealControls(); }} aria-label={playing ? "Pause" : "Play"} title="Play / Pause (Space)"><PlayerIcon name={playing ? "pause" : "play"} size={21}/></button>
-                      <button type="button" className="ym-player-tool" onClick={toggleMute} aria-label={muted ? "Unmute" : "Mute"} title="Mute / Unmute (M)"><PlayerIcon name={muted || !volume ? "mute" : "volume"} size={21}/></button>
+                      <button type="button" className="ym-player-tool ym-player-main-tool" onClick={() => { togglePlayback(); revealControls(); }} aria-label={playing ? "Pause" : "Play"} title="Play / Pause (Space)"><PlayerIcon name={playing ? "pause" : "play"} size={25}/></button>
+                      <button type="button" className="ym-player-tool ym-player-skip-tool" onClick={() => skipBy(-10)} aria-label="Rewind 10 seconds" title="Rewind 10 seconds (←)"><PlayerIcon name="back" size={24}/><small>10</small></button>
+                      <button type="button" className="ym-player-tool ym-player-skip-tool" onClick={() => skipBy(10)} aria-label="Forward 10 seconds" title="Forward 10 seconds (→)"><PlayerIcon name="forward" size={24}/><small>10</small></button>
+                      <button type="button" className="ym-player-tool" onClick={toggleMute} aria-label={muted ? "Unmute" : "Mute"} title="Mute / Unmute (M)"><PlayerIcon name={muted || !volume ? "mute" : "volume"} size={22}/></button>
                       <input className="ym-player-volume" type="range" aria-label="Volume" min="0" max="1" step="0.05" value={muted ? 0 : volume} onChange={event => { changeVolume(event.target.value); revealControls(); }} />
-                      <span className="ym-player-toolbar-time">{clock(currentTime)} <i>/</i> {clock(duration)}</span>
+                      <span className="ym-player-toolbar-time">{options[selected]?.label || "Now playing"}</span>
                     </div>
                     <div className="ym-player-toolbar-right">
                       <button type="button" className={`ym-player-tool ym-player-captions ${menu ? "is-active" : ""}`} onClick={() => { setMenu(menu ? null : "root"); setControlsVisible(true); }} aria-label="Audio and subtitles" aria-expanded={Boolean(menu)} title="Audio and subtitles">
