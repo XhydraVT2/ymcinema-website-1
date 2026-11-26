@@ -115,6 +115,63 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
     return () => controller.abort();
   }, [selected, subtitleQuery]);
 
+  // Keep browser-rendered subtitles in the movie-safe area, above the seek
+  // bar and player controls. CSS ::cue can style text but cannot reliably move
+  // captions vertically; VTTCue.line is the native positioning mechanism.
+  // The track listeners also catch HLS and external WebVTT cues loaded later.
+  useEffect(() => {
+    const video = videoRef.current;
+    const tracks = video?.textTracks;
+    if (!tracks) return;
+
+    const observed = new Set();
+    const positioned = new WeakSet(); // Avoid re-styling every cue on each dialogue change.
+    const isSubtitle = track => track && (track.kind === "subtitles" || track.kind === "captions");
+    const positionCues = track => {
+      if (!isSubtitle(track)) return;
+      const cues = track.cues || track.activeCues;
+      if (!cues) return;
+      for (let index = 0; index < cues.length; index++) {
+        const cue = cues[index];
+        if (!cue || positioned.has(cue)) continue;
+        // Some browsers expose only generic/readonly TextTrackCues. Do not
+        // disturb playback if that subtitle format cannot be repositioned.
+        if (!("line" in cue) || !("snapToLines" in cue)) continue;
+        try {
+          if (cue.snapToLines !== false) cue.snapToLines = false;
+          if (cue.line !== 82) cue.line = 82;
+          if ("lineAlign" in cue && cue.lineAlign !== "end") cue.lineAlign = "end";
+          positioned.add(cue);
+        } catch { /* Keep the source's normal subtitle rendering. */ }
+      }
+    };
+    const observe = track => {
+      if (!isSubtitle(track) || observed.has(track)) return;
+      observed.add(track);
+      track.addEventListener?.("cuechange", onCueChange);
+      positionCues(track);
+    };
+    function onCueChange(event) { positionCues(event.currentTarget); }
+    const scan = () => {
+      for (let index = 0; index < tracks.length; index++) {
+        const track = tracks[index];
+        observe(track);
+        positionCues(track);
+      }
+    };
+    const onAdded = event => { observe(event.track); positionCues(event.track); };
+    tracks.addEventListener?.("addtrack", onAdded);
+    tracks.addEventListener?.("change", scan);
+    video.addEventListener("loadedmetadata", scan);
+    scan();
+    return () => {
+      tracks.removeEventListener?.("addtrack", onAdded);
+      tracks.removeEventListener?.("change", scan);
+      video.removeEventListener("loadedmetadata", scan);
+      observed.forEach(track => track.removeEventListener?.("cuechange", onCueChange));
+    };
+  }, []);
+
   useEffect(() => {
     const onFullScreen = () => setFullscreen(document.fullscreenElement === playerRef.current);
     document.addEventListener("fullscreenchange", onFullScreen);
