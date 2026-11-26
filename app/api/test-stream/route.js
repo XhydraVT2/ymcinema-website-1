@@ -13,7 +13,6 @@ function json(payload, status = 200) {
 
 function manifests() {
   return [
-    { url: process.env.STREMIO_CLOUD_MANIFEST, provider: "Cloud" },
     { url: process.env.STREMIO_PENGU_MANIFEST, provider: "PenguPlay" },
     { url: process.env.STREMIO_EXTRA_MANIFEST || "https://manifest.desitvhub.eu.org/manifest.json", provider: "DesiFlix" },
   ].filter(item => item.url && item.url.trim()).map(item => ({ ...item, url: item.url.trim() }));
@@ -76,7 +75,7 @@ async function requestStreams(manifest, mediaId, mediaType) {
 
 // Distribute the 24 visible options across configured addons. Without this,
 // a provider returning many streams can crowd out later configured addons.
-// Order remains Cloud, Pengu, Extra within each round; provider identities
+// Order remains PenguPlay then DesiFlix within each round; provider identities
 // are never sent to the browser.
 function mergeStreamsFairly(groups, limit = 24) {
   const unique = [];
@@ -129,13 +128,12 @@ export async function GET(request) {
     results = mergeStreamsFairly(fetched);
     if (results.length) break;
   }
-  // Temporary diagnostic labels. Never send manifest URLs or authentication tokens.
-  const showProviderLabels = true;
+  // Keep clean, numbered Watch labels without exposing provider names.
   return json({
-    streams: results.map(({ provider, ...entry }, index) => {
-      const watchLabel = `Watch ${String(index + 1).padStart(2, "0")}`;
-      return { ...entry, label: showProviderLabels ? `${watchLabel} · ${provider}` : watchLabel };
-    }),
+    streams: results.map(({ provider, ...entry }, index) => ({
+      ...entry,
+      label: `Watch ${String(index + 1).padStart(2, "0")}`,
+    })),
     note: results.length ? null : "No streams available for this selection.",
   });
 }
