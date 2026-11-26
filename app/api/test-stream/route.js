@@ -14,7 +14,7 @@ function json(payload, status = 200) {
 function manifests() {
   return [
     process.env.STREMIO_CLOUD_MANIFEST,
-    process.env.STREMIO_PENGU_MANIFEST,
+    process.env.DISABLE_PENGUPLAY === "true" ? null : process.env.STREMIO_PENGU_MANIFEST,
     process.env.STREMIO_EXTRA_MANIFEST, // Optional third addon (DesiFlix / DesiTVHub).
   ].filter(Boolean).map(v => v.trim());
 }
