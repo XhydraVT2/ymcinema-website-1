@@ -13,10 +13,10 @@ function json(payload, status = 200) {
 
 function manifests() {
   return [
-    process.env.STREMIO_CLOUD_MANIFEST,
-    process.env.DISABLE_PENGUPLAY === "true" ? null : process.env.STREMIO_PENGU_MANIFEST,
-    process.env.STREMIO_EXTRA_MANIFEST, // Optional third addon (DesiFlix / DesiTVHub).
-  ].filter(Boolean).map(v => v.trim());
+    { url: process.env.STREMIO_CLOUD_MANIFEST, provider: "Cloud" },
+    { url: process.env.DISABLE_PENGUPLAY === "true" ? null : process.env.STREMIO_PENGU_MANIFEST, provider: "PenguPlay" },
+    { url: process.env.STREMIO_EXTRA_MANIFEST, provider: "DesiFlix" },
+  ].filter(item => item.url && item.url.trim()).map(item => ({ ...item, url: item.url.trim() }));
 }
 
 function addonEndpoint(manifest, mediaId, mediaType) {
@@ -122,10 +122,21 @@ export async function GET(request) {
   const addonType = type === "tv" ? "series" : "movie";
   let results = [];
   for (const mediaId of ids) {
-    const fetched = await Promise.all(configured.map(m => requestStreams(m, mediaId, addonType)));
+    const fetched = await Promise.all(configured.map(async ({ url, provider }) => {
+      const streams = await requestStreams(url, mediaId, addonType);
+      return streams.map(stream => ({ ...stream, provider }));
+    }));
     results = mergeStreamsFairly(fetched);
     if (results.length) break;
   }
-  // Player receives stream URLs, but never the private manifest URLs or provider tokens.
-  return json({ streams: results.map((entry, index) => ({ ...entry, label: `Watch ${String(index + 1).padStart(2, "0")}` })), note: results.length ? null : "No streams available for this selection." });
+  // Only plain provider names are shown when explicitly enabled for testing.
+  // Never send manifest URLs or private provider tokens to the browser.
+  const showProviderLabels = process.env.SHOW_STREAM_PROVIDER_NAMES === "true";
+  return json({
+    streams: results.map(({ provider, ...entry }, index) => {
+      const watchLabel = `Watch ${String(index + 1).padStart(2, "0")}`;
+      return { ...entry, label: showProviderLabels ? `${watchLabel} · ${provider}` : watchLabel };
+    }),
+    note: results.length ? null : "No streams available for this selection.",
+  });
 }
