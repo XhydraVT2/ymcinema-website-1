@@ -14,8 +14,8 @@ function json(payload, status = 200) {
 function manifests() {
   return [
     { url: process.env.STREMIO_CLOUD_MANIFEST, provider: "Cloud" },
-    { url: process.env.DISABLE_PENGUPLAY === "true" ? null : process.env.STREMIO_PENGU_MANIFEST, provider: "PenguPlay" },
-    { url: process.env.STREMIO_EXTRA_MANIFEST, provider: "DesiFlix" },
+    { url: process.env.STREMIO_PENGU_MANIFEST, provider: "PenguPlay" },
+    { url: process.env.STREMIO_EXTRA_MANIFEST || "https://manifest.desitvhub.eu.org/manifest.json", provider: "DesiFlix" },
   ].filter(item => item.url && item.url.trim()).map(item => ({ ...item, url: item.url.trim() }));
 }
 
@@ -129,9 +129,8 @@ export async function GET(request) {
     results = mergeStreamsFairly(fetched);
     if (results.length) break;
   }
-  // Only plain provider names are shown when explicitly enabled for testing.
-  // Never send manifest URLs or private provider tokens to the browser.
-  const showProviderLabels = process.env.SHOW_STREAM_PROVIDER_NAMES === "true";
+  // Temporary diagnostic labels. Never send manifest URLs or authentication tokens.
+  const showProviderLabels = true;
   return json({
     streams: results.map(({ provider, ...entry }, index) => {
       const watchLabel = `Watch ${String(index + 1).padStart(2, "0")}`;
