@@ -1157,10 +1157,32 @@ html, body { scroll-behavior: auto !important; overscroll-behavior-y: auto; }
 @media(max-width:380px){.more-streams-episode-picker{grid-template-columns:1fr}}
 
 
-/* More Streams: optional audio/subtitle track selectors; native player untouched. */
-.more-streams-track-controls{display:flex;flex-wrap:wrap;gap:12px;margin-top:12px;align-items:center}
-.more-streams-track-controls label{display:flex;align-items:center;gap:9px;padding:8px 12px;border-radius:12px;border:1px solid rgba(255,255,255,.17);background:rgba(18,22,33,.8);color:#c8ceda;font-weight:700;font-size:12px}
-.more-streams-track-controls select{min-width:125px;max-width:230px;padding:7px 24px 7px 9px;border-radius:8px;color:#fff;background:#242936;border:1px solid rgba(255,255,255,.24);font:inherit;cursor:pointer}
-.more-streams-track-controls select:disabled{opacity:.55;cursor:not-allowed}
-.more-streams-track-controls select:focus-visible{outline:2px solid #f05b82;outline-offset:2px}
-@media(max-width:600px){.more-streams-track-controls{gap:8px}.more-streams-track-controls label{flex:1 1 180px;justify-content:space-between}.more-streams-track-controls select{min-width:0;max-width:160px}}
+/* YMCINEMA More Streams: integrated video controls, audio and subtitle menus. */
+.ym-player{isolation:isolate}
+.ym-player:fullscreen{width:100vw;height:100vh;aspect-ratio:auto;border-radius:0;border:0;background:#000}
+.ym-player:fullscreen .test-stream-video{object-fit:contain}
+.ym-player .test-stream-video{cursor:pointer}
+.ym-player-shade{position:absolute;z-index:1;left:0;right:0;bottom:0;height:125px;pointer-events:none;background:linear-gradient(to top,rgba(0,0,0,.88),transparent)}
+.ym-player-controls{position:absolute;z-index:3;bottom:0;left:0;right:0;display:flex;align-items:center;gap:11px;padding:16px 19px;color:#fff}
+.ym-player-icon{flex:0 0 auto;display:flex;align-items:center;justify-content:center;width:33px;height:34px;padding:0;border:0;border-radius:7px;background:transparent;color:#fff;cursor:pointer;font-size:20px;transition:background .15s}
+.ym-player-icon:hover,.ym-player-icon.is-active,.ym-player-icon:focus-visible{background:#ffffff38;outline:none}
+.ym-player-icon:first-child{font-size:16px}
+.ym-player-clock{flex:0 0 auto;white-space:nowrap;font-size:11px;font-weight:700;font-variant-numeric:tabular-nums}
+.ym-player-clock span{opacity:.65}
+.ym-player-progress{min-width:30px;flex:1;accent-color:#ec385e;cursor:pointer}
+.ym-player-progress:disabled{cursor:default;opacity:.45}
+.ym-player-volume{width:57px;flex:0 0 57px;accent-color:#fff;cursor:pointer}
+.ym-player-settings{position:absolute;z-index:5;bottom:67px;right:18px;max-width:calc(100% - 32px);width:282px;max-height:min(360px,75%);overflow-y:auto;overscroll-behavior:contain;color:#fff;background:rgba(19,22,31,.97);border:1px solid #ffffff32;box-shadow:0 16px 42px #000b;border-radius:13px;backdrop-filter:blur(18px)}
+.ym-player-menu-title{position:sticky;top:0;z-index:1;display:flex;align-items:center;gap:10px;padding:14px 15px;background:rgba(24,27,37,.98);border-bottom:1px solid #ffffff21}
+.ym-player-menu-title strong{flex:1;font-size:13px;letter-spacing:.015em}
+.ym-player-menu-title button{border:0;color:#fff;background:transparent;cursor:pointer;font-size:22px;line-height:1;min-width:23px}
+.ym-player-menu-item{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 15px;background:transparent;border:0;color:#ecedf3;text-align:left;cursor:pointer;font-size:13px;font-weight:700}
+.ym-player-menu-item:hover,.ym-player-menu-item:focus-visible{background:#ffffff1c;outline:none}
+.ym-player-menu-item.is-active{color:#ff7999}
+.ym-player-menu-item span{min-width:0}
+.ym-player-menu-item small{display:block;margin-top:4px;color:#a9afbd;font-size:10px;font-weight:500}
+.ym-player-menu-item b{font-size:17px;font-weight:500;color:#ff7999}
+.ym-player-menu-heading{padding:12px 15px 5px;font-size:10px;letter-spacing:.08em;text-transform:uppercase;color:#8e96a9;border-top:1px solid #ffffff1c}
+.ym-player-menu-note{padding:8px 15px 18px;font-size:12px;line-height:1.5;color:#a9afbd}
+.ym-player video::cue{color:white;background:rgba(0,0,0,.7);text-shadow:0 1px 3px black}
+@media(max-width:600px){.ym-player-controls{padding:7px 9px;gap:4px}.ym-player-icon{width:29px;height:32px;font-size:18px}.ym-player-clock{font-size:10px}.ym-player-volume{display:none}.ym-player-settings{right:9px;bottom:52px;max-height:65%;width:min(282px,calc(100% - 18px))}}
