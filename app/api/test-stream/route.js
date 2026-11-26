@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { tmdb } from "../../../lib/tmdb";
 
-// This endpoint only looks up streams for a validated TMDB movie ID using
-// addon URLs configured by the site owner. It is not a general-purpose proxy.
+// Resolve streams for a validated TMDB movie or a specific TV episode.
+// Provider configuration remains on the server; this is not a general-purpose proxy.
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 const NO_STORE = { "Cache-Control": "no-store, private" };
@@ -15,17 +15,18 @@ function manifests() {
   return [
     process.env.STREMIO_CLOUD_MANIFEST,
     process.env.STREMIO_PENGU_MANIFEST,
+    process.env.STREMIO_EXTRA_MANIFEST, // Optional third addon (DesiFlix / DesiTVHub).
   ].filter(Boolean).map(v => v.trim());
 }
 
-function addonEndpoint(manifest, mediaId) {
+function addonEndpoint(manifest, mediaId, mediaType) {
   const u = new URL(manifest);
   if (u.protocol !== "https:" || !u.pathname.endsWith("/manifest.json") || u.username || u.password) {
     throw new Error("Manifest configuration must be an HTTPS manifest.json URL");
   }
   // Preserve the encoded addon configuration segment (e.g. Pengu's JSON config).
   // Never place it in client-side JavaScript or any API response.
-  u.pathname = `${u.pathname.slice(0, -"/manifest.json".length)}/stream/movie/${encodeURIComponent(mediaId)}.json`;
+  u.pathname = `${u.pathname.slice(0, -"/manifest.json".length)}/stream/${mediaType}/${encodeURIComponent(mediaId)}.json`;
   u.search = "";
   return u.toString();
 }
@@ -57,9 +58,9 @@ function usableStream(value) {
   return { url: parsed.toString(), quality: qualityOf(info), format: formatOf(parsed.toString()) };
 }
 
-async function requestStreams(manifest, mediaId) {
+async function requestStreams(manifest, mediaId, mediaType) {
   try {
-    const response = await fetch(addonEndpoint(manifest, mediaId), {
+    const response = await fetch(addonEndpoint(manifest, mediaId, mediaType), {
       headers: { Accept: "application/json" },
       cache: "no-store",
       signal: AbortSignal.timeout(6500),
@@ -73,31 +74,58 @@ async function requestStreams(manifest, mediaId) {
   } catch { return []; }
 }
 
+// Distribute the 24 visible options across configured addons. Without this,
+// a provider returning many streams can crowd out later configured addons.
+// Order remains Cloud, Pengu, Extra within each round; provider identities
+// are never sent to the browser.
+function mergeStreamsFairly(groups, limit = 24) {
+  const unique = [];
+  const seen = new Set();
+  const longest = Math.max(0, ...groups.map(group => group.length));
+  for (let index = 0; index < longest && unique.length < limit; index++) {
+    for (const group of groups) {
+      const candidate = group[index];
+      if (!candidate || seen.has(candidate.url)) continue;
+      seen.add(candidate.url);
+      unique.push(candidate);
+      if (unique.length >= limit) break;
+    }
+  }
+  return unique;
+}
+
 export async function GET(request) {
-  if (process.env.ENABLE_TEST_STREAM === "false") return json({ error: "Test feature disabled" }, 404);
+  if (process.env.ENABLE_TEST_STREAM === "false") return json({ error: "More Streams is unavailable" }, 404);
   const { searchParams } = new URL(request.url);
   const id = searchParams.get("id") || "";
   const type = searchParams.get("type") || "movie";
-  if (type !== "movie" || !/^[1-9]\d{0,8}$/.test(id)) return json({ error: "Invalid movie ID" }, 400);
+  if (!["movie", "tv"].includes(type) || !/^[1-9]\d{0,8}$/.test(id)) return json({ error: "Invalid title" }, 400);
+
+  // Episodes are identified by their parent series' ID plus season and episode.
+  // Stremio uses 'series' for TV streams (not TMDB's 'tv').
+  const season = searchParams.get("season") || "1";
+  const episode = searchParams.get("episode") || "1";
+  if (type === "tv" && (!/^(?:0|[1-9]\d{0,2})$/.test(season) || !/^[1-9]\d{0,2}$/.test(episode))) {
+    return json({ error: "Invalid episode selection" }, 400);
+  }
   const configured = manifests();
-  if (!configured.length) return json({ error: "No test addons configured. Add STREMIO_CLOUD_MANIFEST and/or STREMIO_PENGU_MANIFEST in Vercel Environment Variables." }, 503);
+  if (!configured.length) return json({ error: "No streaming providers are configured." }, 503);
 
   let externalId = null;
   try {
-    const details = await tmdb(`/movie/${id}/external_ids`);
+    const details = await tmdb(`/${type}/${id}/external_ids`);
     if (typeof details.imdb_id === "string" && /^tt\d+$/.test(details.imdb_id)) externalId = details.imdb_id;
-  } catch { /* Some films only have a TMDB ID. */ }
+  } catch { /* Some titles only have a TMDB ID. */ }
 
-  // Standard Stremio addons expect IMDb IDs. Use TMDB-prefixed ID as fallback.
-  const ids = externalId ? [externalId, `tmdb:${id}`] : [`tmdb:${id}`];
+  const suffix = type === "tv" ? `:${Number(season)}:${Number(episode)}` : "";
+  const ids = externalId ? [`${externalId}${suffix}`, `tmdb:${id}${suffix}`] : [`tmdb:${id}${suffix}`];
+  const addonType = type === "tv" ? "series" : "movie";
   let results = [];
   for (const mediaId of ids) {
-    const fetched = await Promise.all(configured.map(m => requestStreams(m, mediaId)));
-    results = fetched.flat();
+    const fetched = await Promise.all(configured.map(m => requestStreams(m, mediaId, addonType)));
+    results = mergeStreamsFairly(fetched);
     if (results.length) break;
   }
-  const unique = [...new Map(results.map(entry => [entry.url, entry])).values()].slice(0, 24);
-  // Stream URLs are necessarily sent to the browser for playback. Manifest URLs
-  // and their private config tokens are never included in these responses.
-  return json({ streams: unique.map((entry, index) => ({ ...entry, label: `Watch ${String(index + 1).padStart(2, "0")}` })), note: unique.length ? null : "No directly playable HTTPS streams were returned for this movie." });
+  // Player receives stream URLs, but never the private manifest URLs or provider tokens.
+  return json({ streams: results.map((entry, index) => ({ ...entry, label: `Watch ${String(index + 1).padStart(2, "0")}` })), note: results.length ? null : "No streams available for this selection." });
 }
