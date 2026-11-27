@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { createYmBrowserClient } from '../lib/ym-auth/client';
+import { registerYmBrowserAtSignIn, ymDeviceDenialMessage } from '../lib/ym-auth/browser-device';
 
 export default function YmLoginForm() {
   const router = useRouter();
@@ -12,13 +13,14 @@ export default function YmLoginForm() {
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState('');
   const [reset, setReset] = useState(false);
+  const [deviceDenied, setDeviceDenied] = useState(false);
   const nextParam = params.get('next');
   const next = nextParam?.startsWith('/') && !nextParam.startsWith('//') && !nextParam.includes('\\') ? nextParam : '/';
 
   async function submit(event) {
     event.preventDefault();
     if (pending) return;
-    setPending(true); setMessage('');
+    setPending(true); setMessage(''); setDeviceDenied(false);
     try {
       const supabase = createYmBrowserClient();
       if (reset) {
@@ -27,9 +29,24 @@ export default function YmLoginForm() {
         });
         setMessage(error ? error.message : 'If the account exists, a password reset message will arrive shortly.');
       } else {
-        const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-        if (error) setMessage('Sign in failed. Check your email and password.');
-        else { router.replace(next); router.refresh(); }
+        const { data, error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+        if (error || !data?.user?.id) {
+          setMessage('Sign in failed. Check your email and password.');
+        } else {
+          // The password may be valid even on a forbidden second browser.
+          // Validate/register the browser before navigating into the website.
+          try {
+            await registerYmBrowserAtSignIn(data.user.id);
+            router.replace(next);
+            router.refresh();
+          } catch (deviceError) {
+            // Sign out THIS browser only. Never invalidate the permitted
+            // device's session when a different browser exceeds the limit.
+            try { await supabase.auth.signOut({ scope: 'local' }); } catch {}
+            setDeviceDenied(true);
+            setMessage(ymDeviceDenialMessage(deviceError));
+          }
+        }
       }
     } catch { setMessage('Unable to connect. Please try again.'); }
     finally { setPending(false); }
@@ -57,9 +74,13 @@ export default function YmLoginForm() {
           {!reset && <><label htmlFor="ym-login-password">Password</label><input id="ym-login-password" type="password" required autoComplete="current-password" value={password} onChange={event=>setPassword(event.target.value)} placeholder="Your password" /></>}
           <button className="ym-auth-primary" disabled={pending} type="submit">{pending ? 'Please wait…' : reset ? 'Send reset email' : 'Sign In'} <span aria-hidden="true">↗</span></button>
         </form>
-        {message && <p className="ym-auth-note" role="status">{message}</p>}
+        {deviceDenied ? <div className="ym-auth-device-denied" role="alert">
+          <span className="ym-auth-device-denied-symbol" aria-hidden="true">✕</span>
+          <strong>Sorry, this device cannot sign in.</strong>
+          <p>{message}</p>
+        </div> : message && <p className="ym-auth-note" role="status">{message}</p>}
         {params.get('error') && <p className="ym-auth-note">Your invitation link might have expired. Please request another invitation.</p>}
-        <button className="ym-auth-text-button" type="button" onClick={()=>{setReset(!reset);setMessage('');}}>{reset ? 'Return to sign in' : 'Forgot password?'}</button>
+        <button className="ym-auth-text-button" type="button" onClick={()=>{setReset(!reset);setMessage('');setDeviceDenied(false);}}>{reset ? 'Return to sign in' : 'Forgot password?'}</button>
         <div className="ym-auth-foot">Private membership · Access by invitation only</div>
       </section>
     </div>
