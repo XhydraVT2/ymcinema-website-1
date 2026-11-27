@@ -2,7 +2,8 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { createYmBrowserClient } from '../lib/ym-auth/client';
-export default function YmAccountCard({email,membership}) {
+import YmDeviceManager from './YmDeviceManager';
+export default function YmAccountCard({email,membership,userId}) {
   const router=useRouter();
   async function signOut(){await createYmBrowserClient().auth.signOut();router.replace('/login');router.refresh();}
   return <main className="ym-auth-stage"><section className="ym-auth-panel ym-account-panel">
@@ -11,9 +12,9 @@ export default function YmAccountCard({email,membership}) {
     <div className="ym-account-values"><div><span>Access status</span><b>{membership?.status || 'Pending administrator approval'}</b></div>
     <div><span>Registered device allowance</span><b>{membership?.max_devices ?? 'Not assigned'}</b></div>
     <div><span>Concurrent stream allowance</span><b>{membership?.max_streams ?? 'Not assigned'}</b></div></div>
-    <p className="ym-auth-caption">These allowances are stored in Supabase. Device registration and simultaneous-stream enforcement will be activated in a later phase.</p>
+    <p className="ym-auth-caption">Device and stream limits can now be tested below. Video playback enforcement is not yet enabled.</p>
     {membership?.role === 'admin' && <Link href="/admin" className="ym-auth-primary ym-auth-inline">Open Admin Dashboard</Link>}
     <button className="ym-auth-text-button" onClick={signOut}>Sign out</button>
     <Link href="/" className="ym-auth-home">Back to YMCINEMA</Link>
-  </section></main>;
+  </section>{membership?.status === 'active' && <YmDeviceManager userId={userId} />}</main>;
 }

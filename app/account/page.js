@@ -5,5 +5,5 @@ export const dynamic = 'force-dynamic';
 export default async function YmAccount() {
   const {user, membership}=await getYmIdentity();
   if(!user) redirect('/login?next=/account');
-  return <YmAccountCard email={user.email} membership={membership} />;
+  return <YmAccountCard email={user.email} membership={membership} userId={user.id} />;
 }

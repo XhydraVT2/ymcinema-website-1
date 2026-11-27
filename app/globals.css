@@ -1308,3 +1308,15 @@ html, body { scroll-behavior: auto !important; overscroll-behavior-y: auto; }
 .ym-admin-wrap>.ym-auth-caption {font-size:12px;color:#b3b4c2;margin-top:30px}
 @media(max-width:800px){.ym-admin-invite {grid-template-columns:1fr 1fr}.ym-admin-invite label:first-child{grid-column:1/-1}.ym-admin-invite button{grid-column:1/-1}}
 @media(max-width:480px){.ym-auth-stage {padding-top:90px}.ym-auth-panel{padding:26px}.ym-profile-trigger{width:34px;height:34px}.ym-admin-wrap{padding-top:95px}.ym-admin-card{padding:18px}}
+
+/* YMCINEMA Phase 2 - device test controls (separate from movie player) */
+.ym-access-card{width:min(760px,calc(100% - 30px));margin:20px auto 70px;padding:26px;background:#14151f;border:1px solid #353440;border-radius:24px;color:#f4f3f8}
+.ym-access-header{display:flex;justify-content:space-between;align-items:center;gap:16px}.ym-access-header h2{margin:0;font-size:23px}.ym-access-header span{background:#252630;border-radius:30px;padding:7px 12px;font-size:12px;color:#c4c6d2}
+.ym-access-card p{font-size:13px;color:#b6b5c0;line-height:1.6}.ym-access-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-top:14px}
+.ym-access-actions button,.ym-access-device button{border:1px solid #53515f;background:#262732;border-radius:10px;padding:10px 14px;color:#f8f8fb;font-size:12px;font-weight:700;cursor:pointer}
+.ym-access-actions button:first-child{background:#e5093f;border-color:#e5093f;color:white}.ym-access-actions button:disabled,.ym-access-device button:disabled{opacity:.5;cursor:not-allowed}
+.ym-access-actions span{color:#bcbcc6;font-size:12px}.ym-access-list{margin-top:20px}.ym-access-device{display:flex;justify-content:space-between;align-items:center;border-top:1px solid #32323d;padding:13px 0;gap:10px}
+.ym-access-device strong{display:block;font-size:13px}.ym-access-device small{display:block;font-size:11px;color:#9898a7;margin-top:5px}.ym-access-stream-test{border-top:1px solid #353440;margin-top:14px;padding-top:20px}
+.ym-access-stream-test h3{font-size:16px;margin:0}.ym-access-message{color:#f5a6b7!important;font-weight:600}
+@media(max-width:600px){.ym-access-card{padding:18px;margin-top:12px}.ym-access-header h2{font-size:19px}}
+.ym-admin-member-devices{border-top:1px solid #34353f;margin-top:18px;padding-top:16px}.ym-admin-member-devices h3{font-size:15px;margin:0 0 8px}.ym-admin-member-devices .ym-access-device button{flex-shrink:0}
