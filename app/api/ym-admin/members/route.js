@@ -29,8 +29,14 @@ export async function PATCH(request) {
       return NextResponse.json({error:'Invalid limits or account'},{status:400,headers:noStore});
     const {data:target}=await ctx.admin.from('ymcinema_memberships').select('role').eq('user_id',uid).maybeSingle();
     if(!target||target.role==='admin')return NextResponse.json({error:'Admin accounts cannot be edited here'},{status:403,headers:noStore});
-    const {error}=await ctx.admin.from('ymcinema_memberships').update({max_devices:devices,max_streams:streams,status:body.status}).eq('user_id',uid);
+    // Atomic: saving a smaller limit automatically signs out surplus browsers,
+    // retains their history, and ends their active streaming sessions.
+    const {data, error}=await ctx.admin.rpc('ym_admin_set_member_limits',{
+      p_user:uid, p_devices:devices, p_streams:streams, p_status:body.status,
+    });
     if(error) throw error;
-    return NextResponse.json({ok:true},{headers:noStore});
+    if(!data?.ok) return NextResponse.json({error:data?.error||'Could not update member'},
+      {status:409,headers:noStore});
+    return NextResponse.json(data,{headers:noStore});
   } catch { return NextResponse.json({error:'Update failed'},{status:500,headers:noStore}); }
 }

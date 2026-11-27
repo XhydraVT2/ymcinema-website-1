@@ -84,7 +84,7 @@ export async function middleware(request) {
     if (!/^[a-f0-9]{64}$/.test(token)) return reject(request, response, 403, 'Device registration required', '/account');
     const hash = await sha256(token);
     const { data: device, error: deviceError } = await admin.from('ymcinema_devices')
-      .select('id').eq('user_id', user.id).eq('device_token_hash', hash).is('revoked_at', null).maybeSingle();
+      .select('id').eq('user_id', user.id).eq('device_token_hash', hash).is('revoked_at', null).is('released_at', null).maybeSingle();
     if (deviceError) throw deviceError;
     if (!device) return reject(request, response, 403, 'Device not authorized', '/account');
     return noCache(response);

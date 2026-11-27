@@ -56,8 +56,13 @@ export default function YmAdminDashboard() {
         }),
       });
       const j = await r.json();
-      setMessage(r.ok ? 'Account updated.' : 'Update failed: ' + (j.error || 'Unknown error'));
-      if (r.ok) await load();
+      const extra = Number(j.released_devices || 0);
+      setMessage(r.ok ? `Account updated.${extra ? ` ${extra} extra browser${extra === 1 ? '' : 's'} signed out automatically.` : ''}`
+        : 'Update failed: ' + (j.error || 'Unknown error'));
+      if (r.ok) {
+        await load();
+        if (selectedMember?.user_id === m.user_id) await fetchMemberDevices(m);
+      }
     } catch { setMessage('Network error updating account'); }
     finally { setBusy(false); }
   }
@@ -94,8 +99,8 @@ export default function YmAdminDashboard() {
     if (!selectedMember || busy) return;
     const restoration = action === 'restore';
     const prompt = restoration
-      ? 'Restore this previously revoked device? It will be allowed to sign in again, provided there is a free device slot.'
-      : 'Revoke this device? It will lose access and its active stream sessions will end.';
+      ? 'Unblock this device? It may sign in again when an active device slot is free.'
+      : 'Block this device? It will lose access and any active stream sessions will end.';
     if (!confirm(prompt)) return;
 
     setBusy(true); setMessage('');
@@ -112,8 +117,8 @@ export default function YmAdminDashboard() {
       if (!r.ok || !j.ok) throw Error(j.error || (restoration ? 'Restore failed' : 'Revoke failed'));
       await fetchMemberDevices(selectedMember);
       setMessage(restoration
-        ? 'Device restored. The member can now sign in on that same browser.'
-        : 'Device revoked. One device slot has been freed.');
+        ? 'Device unblocked. The member can sign in when a slot is free.'
+        : 'Device blocked by admin. Its active slot has been freed.');
     } catch (e) {
       setMessage(e.message || 'Device update failed');
     } finally {
@@ -122,10 +127,19 @@ export default function YmAdminDashboard() {
   }
 
   function edit(id, field, value) {
-    setMembers(prev => prev.map(m => m.user_id !== id ? m : { ...m, [field]: value }));
+    setMembers(prev => prev.map(m => {
+      if (m.user_id !== id) return m;
+      if (field === 'max_devices') {
+        const deviceCount = Number(value);
+        const nextStreams = Number(m.max_streams) > deviceCount ? deviceCount : m.max_streams;
+        return {...m, max_devices:value, max_streams:nextStreams};
+      }
+      return {...m, [field]:value};
+    }));
   }
 
-  const activeDevices = memberDevices.filter(d => !d.revoked_at);
+  const activeDevices = memberDevices.filter(d => !d.revoked_at && !d.released_at);
+  const signedOutDevices = memberDevices.filter(d => !d.revoked_at && !!d.released_at);
   const revokedDevices = memberDevices.filter(d => !!d.revoked_at);
   const displayedMember = members.find(m => m.user_id === selectedMember?.user_id) || selectedMember;
 
@@ -175,29 +189,36 @@ export default function YmAdminDashboard() {
       </div>}
       {selectedMember && <div className="ym-admin-member-devices">
         <h3>Devices — {selectedMember.email}</h3>
-        <p>{activeDevices.length} of {displayedMember?.max_devices ?? '?'} slots in use.</p>
+        <p>{activeDevices.length} of {displayedMember?.max_devices ?? '?'} signed-in device slots in use. Previously used browsers remain in history.</p>
         <button type="button" className="ym-admin-link" disabled={devicesLoading || busy}
           onClick={() => fetchMemberDevices(selectedMember)}>Refresh Devices</button>
         {devicesLoading ? <p>Loading devices…</p> : <>
-          <h4>Active devices</h4>
+          <h4>Currently signed-in devices (occupying slots)</h4>
           {activeDevices.length === 0 ? <p>No active devices.</p> : activeDevices.map(d =>
             <div className="ym-access-device" key={d.id}>
-              <span><strong>{d.device_name}</strong><small>Last seen: {new Date(d.last_seen_at).toLocaleString()}</small></span>
-              <button disabled={busy} onClick={() => changeMemberDevice(d, 'revoke')} className="ym-admin-save">Revoke</button>
+              <span><strong>{d.device_name}</strong><small>Last verified: {new Date(d.last_seen_at).toLocaleString()}</small></span>
+              <button disabled={busy} onClick={() => changeMemberDevice(d, 'revoke')} className="ym-admin-save">Block</button>
             </div>
           )}
-          <h4>Previously revoked devices</h4>
+          <h4>Signed-out devices (slots available)</h4>
+          {signedOutDevices.length === 0 ? <p>No signed-out devices.</p> : signedOutDevices.map(d =>
+            <div className="ym-access-device" key={d.id}>
+              <span><strong>{d.device_name}</strong><small>Signed out: {new Date(d.released_at).toLocaleString()}</small></span>
+              <button disabled={busy} onClick={() => changeMemberDevice(d, 'revoke')} className="ym-admin-save">Block</button>
+            </div>
+          )}
+          <h4>Blocked by administrator (history)</h4>
           {revokedDevices.length === 0 ? <p>No previously revoked devices.</p> : revokedDevices.map(d =>
             <div className="ym-access-device" key={d.id}>
               <span><strong>{d.device_name}</strong><small>Revoked: {new Date(d.revoked_at).toLocaleString()}</small></span>
-              <button disabled={busy} onClick={() => changeMemberDevice(d, 'restore')} className="ym-admin-save">Restore</button>
+              <button disabled={busy} onClick={() => changeMemberDevice(d, 'restore')} className="ym-admin-save">Unblock</button>
             </div>
           )}
-          <p>To move a one-device account: revoke the current browser, then restore the old browser. The restored browser must retain its original YMCINEMA website data.</p>
+          <p>Normal Sign Out automatically frees a slot. Block is a separate administrator action. Previously blocked devices require Unblock; signed-out devices can sign in again without admin approval if a slot is available.</p>
         </>}
         {message && <p role="status" className="ym-auth-note">{message}</p>}
       </div>}
     </section>
-    <p className="ym-auth-caption">Registered browser limits are enforced. Manage device changes here before a member signs in on a previously revoked device.</p>
+    <p className="ym-auth-caption">Signed-in device slots are enforced automatically. Signing out frees a slot while preserving device history. Admin-blocked devices require your approval to return.</p>
   </main>;
 }

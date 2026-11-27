@@ -18,7 +18,7 @@ export async function GET(request) {
     const uid = new URL(request.url).searchParams.get('user_id');
     if (!isUid(uid)) return response({ error: 'Invalid member' }, 400);
     const { data, error } = await ctx.admin.from('ymcinema_devices')
-      .select('id,device_name,created_at,last_seen_at,revoked_at')
+      .select('id,device_name,created_at,last_seen_at,revoked_at,released_at')
       .eq('user_id', uid).order('created_at', { ascending: false });
     if (error) throw error;
     return response({ devices: data || [] });

@@ -15,15 +15,26 @@ async function access() {
       (ctx.membership.expires_at && Date.parse(ctx.membership.expires_at) <= Date.now())) return null;
   return ctx;
 }
-export async function GET() {
+export async function GET(req) {
   try {
     const ctx = await access();
     if (!ctx) return respond({ error: 'Sign in with an active membership' }, 403);
     const { data, error } = await ctx.admin.from('ymcinema_devices')
-      .select('id,device_name,created_at,last_seen_at,revoked_at')
+      .select('id,device_name,created_at,last_seen_at,revoked_at,released_at')
       .eq('user_id',ctx.user.id).order('created_at',{ascending:false});
     if(error) throw error;
-    return respond({ devices:data || [], max_devices:ctx.membership.max_devices });
+    const token = req.cookies.get(DEVICE_COOKIE)?.value;
+    let thisDeviceId = null;
+    if (validToken(token)) {
+      const { data: current, error: currentError } = await ctx.admin.from('ymcinema_devices')
+        .select('id').eq('user_id',ctx.user.id).eq('device_token_hash',hash(token)).maybeSingle();
+      if (currentError) throw currentError;
+      thisDeviceId = current?.id || null;
+    }
+    const list = data || [];
+    const activeCount = list.filter(d => !d.revoked_at && !d.released_at).length;
+    return respond({ devices: list, active_count: activeCount,
+      current_device_id: thisDeviceId, max_devices:ctx.membership.max_devices });
   } catch { return respond({ error:'Device list unavailable' }, 500); }
 }
 export async function POST(req) {
@@ -54,10 +65,20 @@ export async function DELETE(req) {
     if(!ctx) return respond({error:'Sign in with an active membership'},403);
     const body=await req.json();
     if(!/^[0-9a-f-]{36}$/i.test(String(body.device_id||''))) return respond({error:'Invalid device ID'},400);
-    const {data,error}=await ctx.admin.rpc('ym_revoke_device',{p_user:ctx.user.id,p_device_id:body.device_id});
+    const {data,error}=await ctx.admin.rpc('ym_release_device',{p_user:ctx.user.id,p_device_id:body.device_id});
     if(error)throw error;
     const response = respond(data, data?.ok?200:400);
-    // Keep existing cookie; middleware will reject it if this device was revoked.
+    // If the user signs out the browser currently making this request,
+    // remove its device cookie; other device cookies cannot be edited remotely.
+    const cookieToken = req.cookies.get(DEVICE_COOKIE)?.value;
+    if (data?.ok && validToken(cookieToken)) {
+      const { data: current } = await ctx.admin.from('ymcinema_devices').select('id')
+        .eq('user_id',ctx.user.id).eq('device_token_hash',hash(cookieToken)).maybeSingle();
+      if (current?.id === body.device_id) response.cookies.set(DEVICE_COOKIE, '', {
+        httpOnly:true, secure:process.env.NODE_ENV==='production',
+        sameSite:'lax', path:'/', maxAge:0,
+      });
+    }
     return response;
-  } catch {return respond({error:'Unable to revoke device'},500);}
+  } catch {return respond({error:'Unable to sign out device'},500);}
 }
