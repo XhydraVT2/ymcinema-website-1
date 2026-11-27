@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
+import YmProfileMenu from "./YmProfileMenu";
 
 const LINKS = [
   { href: "/", label: "Home", on: (p) => p === "/" },
@@ -11,7 +12,7 @@ const LINKS = [
   { href: "/tv-shows", label: "TV Shows", on: (p) => p === "/tv-shows" || p.startsWith("/browse/tv") || p.startsWith("/tv/") },
   { href: "/anime", label: "Anime", on: (p) => p === "/anime" || p.startsWith("/anime/") || p.startsWith("/browse/anime-") },
   { href: "/music", label: "Music", on: (p) => p.startsWith("/music") },
-  
+
 ];
 
 export default function Navbar() {
@@ -57,6 +58,7 @@ export default function Navbar() {
             <path d="m20 20-3.5-3.5" />
           </svg>
         </button>
+        <YmProfileMenu />
       </div>
     </header>
   );
