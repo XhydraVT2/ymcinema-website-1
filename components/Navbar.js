@@ -30,6 +30,8 @@ export default function Navbar() {
     setQ("");
   }
 
+  // Invitation and sign-in experiences have their own premium navigation.
+  if (['/welcome', '/login', '/activate', '/reset-password'].includes(path)) return null;
   return (
     <header className="nav glass">
       <Link href="/" className="nav-logo" aria-label="YMCINEMA home">

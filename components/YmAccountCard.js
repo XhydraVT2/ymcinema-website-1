@@ -11,10 +11,10 @@ export default function YmAccountCard({email,membership,userId}) {
     <h1>My Account</h1><p>{email}</p>
     <div className="ym-account-values"><div><span>Access status</span><b>{membership?.status || 'Pending administrator approval'}</b></div>
     <div><span>Registered device allowance</span><b>{membership?.max_devices ?? 'Not assigned'}</b></div>
-    <div><span>Concurrent stream allowance</span><b>{membership?.max_streams ?? 'Not assigned'}</b></div></div>
-    <p className="ym-auth-caption">Device and stream limits can now be tested below. Video playback enforcement is not yet enabled.</p>
+    {membership?.role === 'admin' && <div><span>Concurrent stream allowance</span><b>{membership?.max_streams ?? 'Not assigned'}</b></div>}</div>
+    <p className="ym-auth-caption">Manage your registered browsers below. Only your administrator can change account allowances.</p>
     {membership?.role === 'admin' && <Link href="/admin" className="ym-auth-primary ym-auth-inline">Open Admin Dashboard</Link>}
     <button className="ym-auth-text-button" onClick={signOut}>Sign out</button>
-    <Link href="/" className="ym-auth-home">Back to YMCINEMA</Link>
+    <Link href="/" className="ym-auth-home">Enter YMCINEMA</Link>
   </section>{membership?.status === 'active' && <YmDeviceManager userId={userId} />}</main>;
 }

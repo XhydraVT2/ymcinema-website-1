@@ -4,6 +4,7 @@ import { getYmIdentity } from '../../../../lib/ym-auth/admin';
 
 export const dynamic = 'force-dynamic';
 const headers = { 'Cache-Control': 'no-store' };
+const DEVICE_COOKIE = 'ymcinema_device';
 const respond = (value, status = 200) => NextResponse.json(value, { status, headers });
 const validToken = (token) => typeof token === 'string' && /^[a-f0-9]{64}$/.test(token);
 const hash = (s) => createHash('sha256').update(s).digest('hex');
@@ -38,7 +39,12 @@ export async function POST(req) {
       p_agent:(req.headers.get('user-agent') || '').slice(0,350)
     });
     if(error) throw error;
-    return respond(data, data?.ok ? 200 : 409);
+    const response = respond(data, data?.ok ? 200 : 409);
+    if (data?.ok) response.cookies.set(DEVICE_COOKIE, body.token, {
+      httpOnly: true, secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax', path: '/', maxAge: 60 * 60 * 24 * 365,
+    });
+    return response;
   } catch {return respond({error:'Device registration unavailable; verify Phase 2 SQL was run'},500);}
 }
 export async function DELETE(req) {
@@ -50,6 +56,8 @@ export async function DELETE(req) {
     if(!/^[0-9a-f-]{36}$/i.test(String(body.device_id||''))) return respond({error:'Invalid device ID'},400);
     const {data,error}=await ctx.admin.rpc('ym_revoke_device',{p_user:ctx.user.id,p_device_id:body.device_id});
     if(error)throw error;
-    return respond(data, data?.ok?200:400);
+    const response = respond(data, data?.ok?200:400);
+    // Keep existing cookie; middleware will reject it if this device was revoked.
+    return response;
   } catch {return respond({error:'Unable to revoke device'},500);}
 }

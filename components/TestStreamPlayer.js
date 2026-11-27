@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { useYmPlaybackGate } from "../lib/ym-auth/useYmPlaybackGate";
 
 function trackName(track, index, kind) {
   const name = String(track?.name || track?.label || "").trim();
@@ -44,6 +45,12 @@ function PlayerIcon({ name, size = 24 }) {
 
 export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
   const videoRef = useRef(null);
+  // Only source selection is gated. The existing player/HLS/audio/subtitle engine is untouched.
+  const playbackGate = useYmPlaybackGate(() => {
+    videoRef.current?.pause();
+    setSelected(-1);
+    setError('Your viewing session expired or your device was revoked. Open My Account to restore access.');
+  });
   const playerRef = useRef(null);
   const hlsRef = useRef(null);
   const externalTrackRef = useRef(null);
@@ -330,6 +337,18 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
     };
   }, [selected, options]);
 
+  async function chooseWatch(index) {
+    setError('');
+    const permission = await playbackGate.begin();
+    if (!permission.ok) {
+      setError(permission.error + ' Go to My Account if you need to register your device.');
+      return;
+    }
+    if (selected === index) {
+      videoRef.current?.play().catch(() => setMessage('Press Play to start this stream.'));
+    } else setSelected(index);
+  }
+
   function chooseAudio(value) {
     if (value === "default") { setAudioChoice("default"); setMenu(null); return; }
     const video = videoRef.current;
@@ -603,6 +622,7 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
             onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
             onTimeUpdate={event => { if (!seekGestureRef.current) setCurrentTime(event.currentTarget.currentTime); }}
             onProgress={syncBuffered}
+            onEnded={() => playbackGate.end()}
             onDurationChange={event => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
             onVolumeChange={event => { setVolume(event.currentTarget.volume); setMuted(event.currentTarget.muted); }}
           />
@@ -735,12 +755,7 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
         {loading && <p className="test-stream-help">Loading streams…</p>}
         {!loading && !options.length && !error && <p className="test-stream-help">No streams available for this selection.</p>}
         <div className="test-stream-source-list">
-          {options.map((item, i) => <button type="button" key={`${i}-${item.url}`} onClick={() => {
-            if (selected === i) {
-              // Re-selecting the same Watch option should resume a paused film.
-              videoRef.current?.play().catch(() => setMessage("Press Play to start this stream."));
-            } else setSelected(i);
-          }} className={`test-stream-source ${selected === i ? "is-selected" : ""}`} aria-pressed={selected === i}>
+          {options.map((item, i) => <button type="button" key={`${i}-${item.url}`} onClick={() => chooseWatch(i)} className={`test-stream-source ${selected === i ? "is-selected" : ""}`} aria-pressed={selected === i}>
             <span className="test-stream-source-play">▶</span>
             <span><strong>{item.label}</strong><small>{item.quality} · {item.format}</small></span>
             <span className="test-stream-source-arrow">›</span>
