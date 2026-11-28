@@ -22,16 +22,16 @@ export default async function Page({ params }) {
       <div className="test-stream-inner">
         <nav className="test-stream-top">
           <Link href={`/more-streams/${type}/${id}`} className="test-stream-back">← Back to More Streams</Link>
-          <span>YMCINEMA <b>· APPLE TEST</b></span>
+          <span>YMCINEMA <b>· APPLE STREAMS</b></span>
         </nav>
         <header className="test-stream-header">
           <div className="test-stream-eyebrow">SAFARI · IPHONE · IPAD</div>
           <h1>{details.title || details.name || "Title"}</h1>
-          <p>Dedicated HLS / MP4 Watch options from the Apple test manifest. No original More Streams sources are included.</p>
+          <p>Dedicated HLS / MP4 Watch options for Safari, iPhone, and iPad. Your original More Streams sources remain separate.</p>
         </header>
         <TestStreamPlayer id={id} type={type} seasons={seasons} sourceEndpoint="/api/apple-streams" />
         <p className="test-stream-help" style={{marginTop:16}}>
-          Beta test: a source marked HLS or MP4 may still fail if its codecs, delivery server, or browser permissions are incompatible. Try an HLS option first.
+          For the best playback experience, try an HLS option first. Availability depends on the source and device.
         </p>
       </div>
     </main>

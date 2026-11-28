@@ -32,7 +32,7 @@ export default async function Page({ params }) {
             Safari / iPhone / iPad
             <span aria-hidden="true" style={{opacity:.75}}>↗</span>
           </Link>
-          <p style={{fontSize:12, opacity:.72, marginTop:8}}>Separate Apple-compatible streams · beta test</p>
+          <p style={{fontSize:12, opacity:.72, marginTop:8}}>Dedicated HLS / MP4 streaming options</p>
         </header>
         <TestStreamPlayer id={id} type={type} seasons={seasons}/>
       </div>

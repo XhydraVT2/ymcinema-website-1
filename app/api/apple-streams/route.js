@@ -73,9 +73,9 @@ async function requestStreams(manifest, mediaType, mediaId) {
 }
 
 export async function GET(request) {
-  if (process.env.ENABLE_TEST_STREAM === "false") return json({ error: "Apple stream test is unavailable" }, 404);
+  if (process.env.ENABLE_TEST_STREAM === "false") return json({ error: "Apple streaming is unavailable" }, 404);
   const manifest = configuredManifest();
-  if (!manifest) return json({ error: "Apple test manifest is not configured. Ask the administrator to set STREMIO_APPLE_MANIFEST in Vercel." }, 503);
+  if (!manifest) return json({ error: "Apple streaming is not configured. Contact the administrator." }, 503);
   const p = new URL(request.url).searchParams;
   const id = p.get("id") || "";
   const type = p.get("type") || "movie";
