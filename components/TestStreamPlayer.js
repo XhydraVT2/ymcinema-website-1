@@ -56,7 +56,7 @@ function PlayerIcon({ name, size = 24 }) {
   return <svg {...common}>{paths[name] || null}</svg>;
 }
 
-export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
+export default function TestStreamPlayer({ id, type = "movie", seasons = [], sourceEndpoint = "/api/test-stream" }) {
   const videoRef = useRef(null);
   // Only source selection is gated. The existing player/HLS/audio/subtitle engine is untouched.
   const playbackGate = useYmPlaybackGate(() => {
@@ -112,7 +112,7 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
     setLoading(true); setError(""); setMessage(""); setOptions([]); setSelected(-1);
     const query = new URLSearchParams({ type, id: String(id) });
     if (type === "tv") { query.set("season", String(season)); query.set("episode", String(episode)); }
-    fetch(`/api/test-stream?${query.toString()}`, { signal: controller.signal, cache: "no-store" })
+    fetch(`${sourceEndpoint}?${query.toString()}`, { signal: controller.signal, cache: "no-store" })
       .then(async r => {
         const data = await r.json();
         if (!r.ok) throw new Error(data.error || "Unable to retrieve streams");
@@ -121,7 +121,7 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
       .catch(err => { if (err.name !== "AbortError") setError(err.message || "Unable to load sources"); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [id, type, season, episode]);
+  }, [id, type, season, episode, sourceEndpoint]);
 
   // A separate Stremio subtitle add-on may provide English subtitles even if
   // the streaming URL does not expose embedded browser-readable text tracks.

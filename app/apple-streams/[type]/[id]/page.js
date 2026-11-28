@@ -1,0 +1,39 @@
+import Link from "next/link";
+import Image from "next/image";
+import { notFound } from "next/navigation";
+import { tmdb, IMG } from "../../../../lib/tmdb";
+import TestStreamPlayer from "../../../../components/TestStreamPlayer";
+
+export const dynamic = "force-dynamic";
+
+export default async function Page({ params }) {
+  const { type, id } = await params;
+  if (process.env.ENABLE_TEST_STREAM === "false" || !["movie", "tv"].includes(type) || !/^[1-9]\d{0,8}$/.test(id)) notFound();
+
+  let details;
+  try { details = await tmdb(`/${type}/${id}`); } catch { notFound(); }
+  const seasons = type === "tv" ? (details.seasons || [])
+    .filter(s => Number.isInteger(s.season_number) && s.season_number >= 0 && s.episode_count > 0)
+    .map(s => ({ number: s.season_number, name: s.name || `Season ${s.season_number}`, count: s.episode_count })) : [];
+
+  return (
+    <main className="test-stream-page">
+      {details.backdrop_path && <div className="test-stream-backdrop"><Image alt="" src={`${IMG}/w1280${details.backdrop_path}`} fill sizes="100vw" priority /></div>}
+      <div className="test-stream-inner">
+        <nav className="test-stream-top">
+          <Link href={`/more-streams/${type}/${id}`} className="test-stream-back">← Back to More Streams</Link>
+          <span>YMCINEMA <b>· APPLE TEST</b></span>
+        </nav>
+        <header className="test-stream-header">
+          <div className="test-stream-eyebrow">SAFARI · IPHONE · IPAD</div>
+          <h1>{details.title || details.name || "Title"}</h1>
+          <p>Dedicated HLS / MP4 Watch options from the Apple test manifest. No original More Streams sources are included.</p>
+        </header>
+        <TestStreamPlayer id={id} type={type} seasons={seasons} sourceEndpoint="/api/apple-streams" />
+        <p className="test-stream-help" style={{marginTop:16}}>
+          Beta test: a source marked HLS or MP4 may still fail if its codecs, delivery server, or browser permissions are incompatible. Try an HLS option first.
+        </p>
+      </div>
+    </main>
+  );
+}

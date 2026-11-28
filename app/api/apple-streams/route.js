@@ -1,0 +1,107 @@
+import { NextResponse } from "next/server";
+import { tmdb } from "../../../lib/tmdb";
+
+// Separate from /api/test-stream. ONLY the Apple test manifest is queried.
+// The full URL (including any private configuration/token) must exist ONLY in
+// STREMIO_APPLE_MANIFEST in Vercel server environment variables.
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+const HEADERS = { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow" };
+const json = (data, status = 200) => NextResponse.json(data, { status, headers: HEADERS });
+
+function configuredManifest() {
+  const value = process.env.STREMIO_APPLE_MANIFEST;
+  if (!value) return null;
+  try {
+    const url = new URL(value.trim());
+    // Deliberately restrict external calls to the designated addon host.
+    if (url.protocol !== "https:" || url.hostname !== "pengu.uk" || url.port || url.username || url.password || !url.pathname.endsWith("/manifest.json")) return null;
+    return url;
+  } catch { return null; }
+}
+
+function streamEndpoint(manifest, mediaType, mediaId) {
+  const url = new URL(manifest.toString());
+  url.pathname = `${url.pathname.slice(0, -"/manifest.json".length)}/stream/${mediaType}/${encodeURIComponent(mediaId)}.json`;
+  url.search = "";
+  return url.toString();
+}
+
+function qualityOf(text) {
+  const q = String(text || "").match(/(?:2160p|4k|1080p|720p|480p|360p)/i);
+  return q ? q[0].toUpperCase().replace("2160P", "4K") : "Video";
+}
+
+// Don't mislabel MKV/WebM as Apple compatible. File extensions are preferred;
+// a provider's explicit HLS/MP4 label is used only for extensionless URLs.
+function formatOf(url, hint) {
+  let path;
+  try { const parsed = new URL(url); path = `${parsed.pathname} ${parsed.searchParams.get("format") || ""}`.toLowerCase(); }
+  catch { return null; }
+  if (/\.(?:m3u8)(?:$|[/?#\s])/i.test(path) || /(?:^|[&\s])(?:hls|m3u8)(?:$|[&\s])/i.test(path)) return "HLS";
+  if (/\.(?:mp4|m4v)(?:$|[/?#\s])/i.test(path) || /(?:^|[&\s])(?:mp4|m4v)(?:$|[&\s])/i.test(path)) return "MP4";
+  if (/\.(?:mkv|webm|avi|mov)(?:$|[/?#\s])/i.test(path)) return null;
+  if (/\b(?:hls|m3u8)\b/i.test(hint)) return "HLS";
+  if (/\b(?:mp4|m4v)\b/i.test(hint)) return "MP4";
+  return null;
+}
+
+function usableStream(s) {
+  if (!s || typeof s.url !== "string") return null;
+  let parsed;
+  try { parsed = new URL(s.url); } catch { return null; }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.hostname.length > 250 ||
+      /^(?:localhost|127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|0\.|\[?::1\]?)$/i.test(parsed.hostname)) return null;
+  const hint = [s.name, s.title, s.description].filter(v => typeof v === "string").join(" ").slice(0, 1000);
+  const format = formatOf(parsed.toString(), hint);
+  if (!format) return null;
+  return { url: parsed.toString(), quality: qualityOf(hint), format };
+}
+
+async function requestStreams(manifest, mediaType, mediaId) {
+  try {
+    const resp = await fetch(streamEndpoint(manifest, mediaType, mediaId), {
+      headers: { Accept: "application/json" },
+      cache: "no-store", signal: AbortSignal.timeout(8500),
+    });
+    if (!resp.ok) return [];
+    const raw = await resp.text();
+    if (raw.length > 1_000_000) return [];
+    const payload = JSON.parse(raw);
+    return Array.isArray(payload.streams) ? payload.streams.slice(0, 80).map(usableStream).filter(Boolean) : [];
+  } catch { return []; }
+}
+
+export async function GET(request) {
+  if (process.env.ENABLE_TEST_STREAM === "false") return json({ error: "Apple stream test is unavailable" }, 404);
+  const manifest = configuredManifest();
+  if (!manifest) return json({ error: "Apple test manifest is not configured. Ask the administrator to set STREMIO_APPLE_MANIFEST in Vercel." }, 503);
+  const p = new URL(request.url).searchParams;
+  const id = p.get("id") || "";
+  const type = p.get("type") || "movie";
+  const season = p.get("season") || "1";
+  const episode = p.get("episode") || "1";
+  if (!["movie", "tv"].includes(type) || !/^[1-9]\d{0,8}$/.test(id)) return json({ error: "Invalid title" }, 400);
+  if (type === "tv" && (!/^(?:0|[1-9]\d{0,2})$/.test(season) || !/^[1-9]\d{0,2}$/.test(episode))) return json({ error: "Invalid episode selection" }, 400);
+
+  let imdb = null;
+  try {
+    const ext = await tmdb(`/${type}/${id}/external_ids`);
+    if (typeof ext.imdb_id === "string" && /^tt\d+$/.test(ext.imdb_id)) imdb = ext.imdb_id;
+  } catch { /* Try TMDB ID only. */ }
+
+  const suffix = type === "tv" ? `:${Number(season)}:${Number(episode)}` : "";
+  const ids = imdb ? [`${imdb}${suffix}`, `tmdb:${id}${suffix}`] : [`tmdb:${id}${suffix}`];
+  const addonType = type === "tv" ? "series" : "movie";
+  let streams = [];
+  for (const videoId of ids) {
+    streams = await requestStreams(manifest, addonType, videoId);
+    if (streams.length) break;
+  }
+  const seen = new Set();
+  const unique = streams.filter(s => { if (seen.has(s.url)) return false; seen.add(s.url); return true; })
+    .sort((a,b) => (a.format === "HLS" ? 0 : 1) - (b.format === "HLS" ? 0 : 1))
+    .slice(0, 24);
+  // Private addon configuration never appears in the API result.
+  return json({ streams: unique.map((s, i) => ({ ...s, label: `Apple Watch ${String(i + 1).padStart(2, "0")}` })), note: unique.length ? null : "This manifest returned no recognizable HLS/MP4 streams for this selection." });
+}
