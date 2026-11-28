@@ -23,6 +23,19 @@ function clock(value) {
   return hours ? `${hours}:${String(minutes).padStart(2, "0")}:${seconds}` : `${minutes}:${seconds}`;
 }
 
+// iOS browsers (including Chrome on iPhone) and desktop Safari use Apple's
+// native media pipeline for compatible media. This intentionally does not
+// change playback on desktop Chrome, Brave, Edge or Firefox.
+function usesApplePlayback() {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  const ios = /iPad|iPhone|iPod/i.test(ua) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const macSafari = /Macintosh/i.test(ua) && /Safari/i.test(ua) &&
+    !/Chrome|Chromium|CriOS|Edg|OPR|FxiOS|Firefox/i.test(ua);
+  return ios || macSafari;
+}
+
 function PlayerIcon({ name, size = 24 }) {
   const common = { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true };
   const paths = {
@@ -83,6 +96,9 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
+  const [applePlayback, setApplePlayback] = useState(false);
+  const [nativePlayer, setNativePlayer] = useState(false);
+  useEffect(() => { setApplePlayback(usesApplePlayback()); }, []);
   const initialSeason = seasons.find(s => s.number === 1) ?? seasons.find(s => s.number > 0) ?? seasons[0];
   const [season, setSeason] = useState(initialSeason?.number ?? 1);
   const [episode, setEpisode] = useState(1);
@@ -192,7 +208,25 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
     const item = options[selected];
     // Every deliberate Watch selection requests playback. Preserve sound rather
     // than silently muting the movie to bypass a browser's autoplay policy.
-    let autoplayRequested = true;
+    // WebKit often requires an explicit tap to start video with sound. The
+    // Watch click is followed by asynchronous membership checks, so its user
+    // activation cannot reliably survive until this effect runs.
+    let autoplayRequested = !applePlayback;
+    let startupTimer = null;
+    let failed = false;
+    function failSource(reason) {
+      if (cancelled || failed) return;
+      failed = true;
+      autoplayRequested = false;
+      window.clearTimeout(startupTimer);
+      video.pause();
+      if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
+      video.removeAttribute("src");
+      video.load();
+      setPlaying(false);
+      setError(reason);
+      playbackGate.end(); // A failed Watch option must not use up a stream slot.
+    }
     let autoplayPending = false;
     function startSelectedStream() {
       if (cancelled || !autoplayRequested || autoplayPending || !video.paused) return;
@@ -227,7 +261,8 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
         }
       }
     }
-    setMessage(""); setError(""); setSubtitleError(""); setMenu(null);
+    setMessage(applePlayback ? "On Apple devices, tap Play after selecting a compatible stream." : "");
+    setError(""); setSubtitleError(""); setMenu(null);
     setPlaying(false); setCurrentTime(0); setDuration(0); setControlsVisible(true);
     seekGestureRef.current = false; setSeekPreview(null); setBufferedEnd(0);
     lastPointerRef.current = null;
@@ -273,6 +308,12 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
       }
     }
 
+    function onMetadataReady() {
+      window.clearTimeout(startupTimer);
+      startupTimer = null;
+      if (applePlayback) setMessage("");
+    }
+    video.addEventListener("loadedmetadata", onMetadataReady);
     const trackEvents = ["loadedmetadata", "loadeddata"];
     trackEvents.forEach(event => video.addEventListener(event, syncTracks));
     // Also start when native media becomes ready, including HLS on Safari.
@@ -292,18 +333,19 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
         const isHls = item.format === "HLS" || /\.m3u8(?:[?#]|$)/i.test(item.url);
         if (isHls && video.canPlayType("application/vnd.apple.mpegurl")) {
           video.src = item.url;
+          video.load();
           startSelectedStream();
         } else if (isHls) {
           const { default: Hls } = await import("hls.js");
           if (cancelled) return;
-          if (!Hls.isSupported()) { setError("HLS playback is not supported in this browser."); return; }
+          if (!Hls.isSupported()) { failSource("This browser cannot play this HLS stream."); return; }
           const hls = new Hls({ enableWorker: true });
           hlsRef.current = hls;
           [Hls.Events.MANIFEST_PARSED, Hls.Events.AUDIO_TRACKS_UPDATED,
             Hls.Events.AUDIO_TRACK_SWITCHED, Hls.Events.SUBTITLE_TRACKS_UPDATED,
             Hls.Events.SUBTITLE_TRACK_SWITCH].filter(Boolean).forEach(event => hls.on(event, syncTracks));
           hls.on(Hls.Events.ERROR, (_event, data) => {
-            if (data.fatal && !cancelled) setError("Unable to play this stream. The source may block browser access or use unsupported codecs.");
+            if (data.fatal && !cancelled) failSource("This HLS stream could not load. The source may block browser access or use unsupported codecs.");
           });
           // HLS.js needs its manifest and media attached before play().
           hls.on(Hls.Events.MANIFEST_PARSED, startSelectedStream);
@@ -311,15 +353,28 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
           hls.attachMedia(video);
         } else {
           video.src = item.url;
+          video.load();
           startSelectedStream();
         }
+        // Some provider URLs don't have a file extension. On Safari these can
+        // remain black at 0:00 indefinitely without firing a media error.
+        // Report the failure and release the private stream slot instead.
+        if (applePlayback && !failed && !cancelled) {
+          startupTimer = window.setTimeout(() => {
+            if (!cancelled && !failed && video.readyState < 1) {
+              failSource("This Watch option didn't provide playable video to Safari. Try an HLS/MP4 option. If none works, the source needs an Apple-compatible version.");
+            }
+          }, 20000);
+        }
       } catch {
-        if (!cancelled) setError("Couldn't initialize this browser player.");
+        if (!cancelled) failSource("Couldn't initialize this browser player.");
       }
     }
     load();
     return () => {
       cancelled = true;
+      window.clearTimeout(startupTimer);
+      video.removeEventListener("loadedmetadata", onMetadataReady);
       trackEvents.forEach(event => video.removeEventListener(event, syncTracks));
       autoplayEvents.forEach(event => video.removeEventListener(event, startSelectedStream));
       nativeAudio?.removeEventListener?.("addtrack", syncTracks);
@@ -335,10 +390,17 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
       if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
       video.pause(); video.removeAttribute("src"); video.load();
     };
-  }, [selected, options]);
+  }, [selected, options, applePlayback]);
 
   async function chooseWatch(index) {
     setError('');
+    const requested = options[index];
+    if (applePlayback && requested?.format === "MKV") {
+      // Browsers on iPhone/iPad can't decode arbitrary Matroska sources.
+      // Avoid allocating a stream slot for a source that cannot start.
+      setError("This MKV Watch option isn't supported by Safari/iPhone. Try an HLS or compatible MP4 source; the provider must convert MKV to an Apple-supported format.");
+      return;
+    }
     const permission = await playbackGate.begin();
     if (!permission.ok) {
       setError(permission.error + ' Go to My Account if you need to register your device.');
@@ -419,7 +481,13 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
   function togglePlayback() {
     const video = videoRef.current;
     if (!video) return;
-    if (video.paused) video.play().catch(() => setError("Playback could not start. Try another Watch option."));
+    if (video.paused) video.play().catch(err => {
+      if (err?.name === "NotAllowedError") setMessage("Tap Play to start video. Your browser blocked automatic playback with sound.");
+      else {
+        setError("This Watch option couldn't play on your browser. Try a compatible HLS/MP4 source.");
+        playbackGate.end();
+      }
+    });
     else video.pause();
   }
 
@@ -495,7 +563,14 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
   }
 
   function onVideoError() {
-    if (selected >= 0) setError("This stream isn't browser-compatible, can't be reached, or doesn't allow playback here. Try another Watch option.");
+    if (selected < 0) return;
+    const code = videoRef.current?.error?.code;
+    const detail = code === 4 ? "The media format or codec is not supported in this browser."
+      : code === 3 ? "This browser couldn't decode the video/audio."
+      : code === 2 ? "The video request failed. The media host may block Safari or the connection."
+      : "This stream isn't playable or reachable in this browser.";
+    setError(`${detail} Try a different Watch option, preferably HLS or MP4 on Apple devices.`);
+    playbackGate.end();
   }
 
   // Keep controls visible while paused or while a selection menu is open.
@@ -617,8 +692,8 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
           )}
           <video
             ref={videoRef} className={selected < 0 ? "test-stream-video-hidden" : "test-stream-video"}
-            playsInline autoPlay preload="auto" onError={onVideoError} aria-label="Movie playback"
-            onClick={() => { if (selected >= 0) { togglePlayback(); revealControls(); } }}
+            playsInline autoPlay={!applePlayback} controls={applePlayback && nativePlayer} preload="metadata" onError={onVideoError} aria-label="Movie playback"
+            onClick={() => { if (selected >= 0 && !nativePlayer) { togglePlayback(); revealControls(); } }}
             onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
             onTimeUpdate={event => { if (!seekGestureRef.current) setCurrentTime(event.currentTarget.currentTime); }}
             onProgress={syncBuffered}
@@ -626,7 +701,7 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
             onDurationChange={event => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
             onVolumeChange={event => { setVolume(event.currentTarget.volume); setMuted(event.currentTarget.muted); }}
           />
-          {selected >= 0 && (
+          {selected >= 0 && !nativePlayer && (
             <>
               <div className={`ym-player-ui ${(controlsVisible || !playing || menu) ? "is-visible" : ""}`}>
                 <div className="ym-player-gradient" aria-hidden="true" />
@@ -731,6 +806,15 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
             </>
           )}
         </div>
+        {applePlayback && selected >= 0 && (
+          <div className="test-stream-help" style={{display:"flex", alignItems:"center", justifyContent:"space-between", flexWrap:"wrap", gap:10}}>
+            <span>Apple playback · HLS/MP4 sources recommended. Some MKV or unrecognized sources require conversion by the provider.</span>
+            <button type="button" onClick={() => setNativePlayer(value => !value)}
+              style={{color:"#fff", border:"1px solid #ffffff55", borderRadius:9, background:"#28212b", padding:"9px 12px", cursor:"pointer", fontWeight:700}}>
+              {nativePlayer ? "YMCINEMA controls" : "Try Apple video controls"}
+            </button>
+          </div>
+        )}
         {subtitleError && <p className="test-stream-alert" role="alert">{subtitleError}</p>}
         {error && <p className="test-stream-alert" role="alert">{error}</p>}
         {message && !error && <p className="test-stream-help">{message}</p>}
@@ -754,10 +838,11 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [] }) {
         {type === "tv" && seasons.length === 0 && <p className="test-stream-help">Episodes are not available for this series.</p>}
         {loading && <p className="test-stream-help">Loading streams…</p>}
         {!loading && !options.length && !error && <p className="test-stream-help">No streams available for this selection.</p>}
+        {applePlayback && <p className="test-stream-help">On iPhone, iPad, or Safari, try HLS or MP4 first. MKV may require a compatible version from the source provider.</p>}
         <div className="test-stream-source-list">
           {options.map((item, i) => <button type="button" key={`${i}-${item.url}`} onClick={() => chooseWatch(i)} className={`test-stream-source ${selected === i ? "is-selected" : ""}`} aria-pressed={selected === i}>
             <span className="test-stream-source-play">▶</span>
-            <span><strong>{item.label}</strong><small>{item.quality} · {item.format}</small></span>
+            <span><strong>{item.label}</strong><small>{item.quality} · {item.format}{applePlayback && (item.format === "HLS" || item.format === "MP4") ? " · Apple-friendly format" : ""}{applePlayback && item.format === "MKV" ? " · Unsupported on iPhone" : ""}</small></span>
             <span className="test-stream-source-arrow">›</span>
           </button>)}
         </div>
