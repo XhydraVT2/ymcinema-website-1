@@ -13,9 +13,6 @@ const HEADERS = {
 const json = (data, status = 200) =>
   NextResponse.json(data, { status, headers: HEADERS });
 
-const CNCVERSE_MANIFEST =
-  "https://cncverse.dpdns.org/u/p_jvnbfxqzqi3vsi/manifest.json";
-
 function configuredManifests() {
   const candidates = [
     {
@@ -26,10 +23,6 @@ function configuredManifests() {
       value: process.env.STREMIO_EXTRA_MANIFEST,
       provider: "DesiFlix",
     },
-    {
-      value: CNCVERSE_MANIFEST,
-      provider: "CNCVerse",
-    },
   ];
 
   return candidates.flatMap(({ value, provider }) => {
@@ -39,11 +32,9 @@ function configuredManifests() {
       const url = new URL(value.trim());
 
       const allowedHost =
-        provider === "CNCVerse"
-          ? url.hostname === "cncverse.dpdns.org"
-          : provider === "Apple"
-            ? url.hostname === "pengu.uk"
-            : true;
+        provider === "Apple"
+          ? url.hostname === "pengu.uk"
+          : true;
 
       if (
         url.protocol !== "https:" ||
@@ -333,8 +324,6 @@ export async function GET(request) {
   const addonType = type === "tv" ? "series" : "movie";
 
   // Query every configured provider with every available ID.
-  // This prevents one provider's IMDb result from hiding
-  // another provider's TMDB result.
   const requests = ids.flatMap((videoId) =>
     manifests.map(({ url, provider }) =>
       requestStreams(
