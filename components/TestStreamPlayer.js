@@ -71,8 +71,6 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
   const hideControlsTimer = useRef(null);
   const skipToastTimer = useRef(null);
   const seekGestureRef = useRef(false);
-  // Mouse movement is tracked separately so subtitle cue updates and layout
-  // repaints never count as user activity and don't wake the controls.
   const lastPointerRef = useRef(null);
   const [audioTracks, setAudioTracks] = useState([]);
   const [subtitleTracks, setSubtitleTracks] = useState([]);
@@ -110,8 +108,9 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
 
   const subtitleQuery = new URLSearchParams({ type, id: String(id), season: String(season), episode: String(episode) }).toString();
 
-  // Load existing YMCINEMA sources and CNCVerse directly in the browser.
-  // This avoids the server-side CNCVerse request that returns HTTP 403.
+  // Load all sources from the Apple Streams API.
+  // The API handles PenguPlay and the existing DesiFlix manifest.
+  // No direct provider requests are made from this player.
   useEffect(() => {
     const controller = new AbortController();
 
@@ -128,124 +127,52 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
       query.set("episode", String(episode));
     }
 
-    // Existing YMCINEMA sources, including the configured Pengu source.
-    const existingPromise = fetch(
-      `${sourceEndpoint}?${query.toString()}`,
-      { signal: controller.signal, cache: "no-store" }
-    )
-      .then(async response => {
-        const data = await response.json();
-        if (!response.ok) {
-          throw new Error(data.error || "Unable to retrieve existing streams");
-        }
-        return Array.isArray(data.streams) ? data.streams : [];
-      })
-      .catch(error => {
-        if (error.name === "AbortError") throw error;
-        return [];
-      });
-
-    // CNCVerse is fetched directly by the visitor's browser.
-    const cncType = type === "tv" ? "series" : "movie";
-
-    const cncId = type === "tv"
-      ? `tmdb:${id}:${Number(season)}:${Number(episode)}`
-      : `tmdb:${id}`;
-
-    const cncUrl =
-      `https://cncverse.dpdns.org/u/p_jvnbfxqzqi3vsi/stream/${cncType}/${encodeURIComponent(cncId)}.json`;
-
-    const cncPromise = fetch(cncUrl, {
+    fetch(`${sourceEndpoint}?${query.toString()}`, {
       signal: controller.signal,
-      cache: "no-store"
+      cache: "no-store",
     })
       .then(async response => {
-        if (!response.ok) return [];
-
         const data = await response.json();
 
-        return (Array.isArray(data.streams) ? data.streams : [])
-          .filter(stream =>
-            typeof stream.url === "string" &&
-            stream.url.startsWith("https://")
-          )
-          .map(stream => {
-            const details = [
-              stream.title,
-              stream.name,
-              stream.description,
-              stream.url
-            ].filter(Boolean).join(" ");
+        if (!response.ok) {
+          throw new Error(
+            data.error || "Unable to retrieve streams"
+          );
+        }
 
-            let format = null;
-
-            if (/\b(HLS|M3U8)\b/i.test(details)) {
-              format = "HLS";
-            } else if (/\bMP4\b/i.test(details)) {
-              format = "MP4";
-            }
-
-            if (!format) return null;
-
-            const qualityMatch = details.match(
-              /2160p|1080p|720p|480p|360p|4K/i
-            );
-
-            let quality = qualityMatch
-              ? qualityMatch[0].toUpperCase()
-              : "Video";
-
-            if (quality === "2160P") quality = "4K";
-
-            return {
-              url: stream.url,
-              format,
-              quality,
-              label: `CNCVerse · ${format}`,
-              provider: "CNCVerse"
-            };
-          })
-          .filter(Boolean);
+        return Array.isArray(data.streams) ? data.streams : [];
       })
-      .catch(error => {
-        if (error.name === "AbortError") throw error;
-        return [];
-      });
-
-    Promise.all([existingPromise, cncPromise])
-      .then(([existingStreams, cncStreams]) => {
+      .then(streams => {
         if (controller.signal.aborted) return;
 
-        // Preserve existing sources and add CNCVerse without duplicate URLs.
-        const combined = [...existingStreams, ...cncStreams];
         const seen = new Set();
 
-        const unique = combined.filter(stream => {
+        const unique = streams.filter(stream => {
           if (!stream?.url || seen.has(stream.url)) return false;
           seen.add(stream.url);
           return true;
         });
 
-        // Show HLS options before MP4 options.
-        unique.sort((a, b) => {
-          if (a.format === "HLS" && b.format !== "HLS") return -1;
-          if (b.format === "HLS" && a.format !== "HLS") return 1;
-          return 0;
-        });
-
         setOptions(unique);
 
-        if (unique.length === 0) {
-          setMessage("No playable HLS or MP4 streams were returned by the available sources.");
+        if (!unique.length) {
+          setMessage(
+            "No playable HLS or MP4 streams were returned by the available sources."
+          );
         }
       })
       .catch(error => {
-        if (error.name !== "AbortError" && !controller.signal.aborted) {
+        if (
+          error.name !== "AbortError" &&
+          !controller.signal.aborted
+        ) {
           setError(error.message || "Unable to load sources");
         }
       })
       .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
       });
 
     return () => controller.abort();
