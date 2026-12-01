@@ -2,8 +2,6 @@
 import { NextResponse } from "next/server";
 import { tmdb } from "../../../lib/tmdb";
 
-// Safari-only sources. Keep the existing private Pengu manifest
-// and CNCVerse as a separate test provider.
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
@@ -20,8 +18,18 @@ const CNCVERSE_MANIFEST =
 
 function configuredManifests() {
   const candidates = [
-    { value: process.env.STREMIO_APPLE_MANIFEST, provider: "Apple" },
-    { value: CNCVERSE_MANIFEST, provider: "CNCVerse" },
+    {
+      value: process.env.STREMIO_APPLE_MANIFEST,
+      provider: "Apple",
+    },
+    {
+      value: process.env.STREMIO_EXTRA_MANIFEST,
+      provider: "DesiFlix",
+    },
+    {
+      value: CNCVERSE_MANIFEST,
+      provider: "CNCVerse",
+    },
   ];
 
   return candidates.flatMap(({ value, provider }) => {
@@ -33,7 +41,9 @@ function configuredManifests() {
       const allowedHost =
         provider === "CNCVerse"
           ? url.hostname === "cncverse.dpdns.org"
-          : url.hostname === "pengu.uk";
+          : provider === "Apple"
+            ? url.hostname === "pengu.uk"
+            : true;
 
       if (
         url.protocol !== "https:" ||
@@ -43,11 +53,19 @@ function configuredManifests() {
         url.password ||
         !url.pathname.endsWith("/manifest.json")
       ) {
+        console.error(
+          "[Apple Streams] Invalid manifest configuration:",
+          provider
+        );
         return [];
       }
 
       return [{ url, provider }];
     } catch {
+      console.error(
+        "[Apple Streams] Could not parse manifest:",
+        provider
+      );
       return [];
     }
   });
@@ -151,7 +169,6 @@ function usableStream(s, provider) {
   };
 }
 
-// Fetch streams with browser-like headers and diagnostic logging.
 async function requestStreams(manifest, provider, mediaType, mediaId) {
   try {
     const endpoint = streamEndpoint(
@@ -165,8 +182,8 @@ async function requestStreams(manifest, provider, mediaType, mediaId) {
         Accept: "application/json",
         "User-Agent":
           "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
-        Referer: "https://cncverse.dpdns.org/",
-        Origin: "https://cncverse.dpdns.org",
+        Referer: `${manifest.origin}/`,
+        Origin: manifest.origin,
       },
       cache: "no-store",
       signal: AbortSignal.timeout(15000),
@@ -301,7 +318,7 @@ export async function GET(request) {
       imdb = ext.imdb_id;
     }
   } catch {
-    // Try TMDB ID only.
+    // Continue with TMDB ID.
   }
 
   const suffix =
@@ -315,24 +332,22 @@ export async function GET(request) {
 
   const addonType = type === "tv" ? "series" : "movie";
 
-  let streams = [];
-
-  for (const videoId of ids) {
-    const groups = await Promise.all(
-      manifests.map(({ url, provider }) =>
-        requestStreams(
-          url,
-          provider,
-          addonType,
-          videoId
-        )
+  // Query every configured provider with every available ID.
+  // This prevents one provider's IMDb result from hiding
+  // another provider's TMDB result.
+  const requests = ids.flatMap((videoId) =>
+    manifests.map(({ url, provider }) =>
+      requestStreams(
+        url,
+        provider,
+        addonType,
+        videoId
       )
-    );
+    )
+  );
 
-    streams = groups.flat();
-
-    if (streams.length) break;
-  }
+  const groups = await Promise.all(requests);
+  const streams = groups.flat();
 
   const seen = new Set();
 
@@ -347,21 +362,28 @@ export async function GET(request) {
         (a.format === "HLS" ? 0 : 1) -
         (b.format === "HLS" ? 0 : 1)
     )
-    .slice(0, 24);
+    .slice(0, 40);
 
   return json({
-    streams: unique.map((s, i) => ({
-      url: s.url,
-      quality: s.quality,
-      format: s.format,
-      label:
-        s.provider === "CNCVerse"
-          ? `CNCVerse ${String(i + 1).padStart(2, "0")}`
-          : `Apple Watch ${String(i + 1).padStart(2, "0")}`,
-    })),
+    streams: unique.map((s, i) => {
+      const number = String(i + 1).padStart(2, "0");
+
+      const label =
+        s.provider === "Apple"
+          ? `Apple Watch ${number}`
+          : `${s.provider} ${s.format} ${number}`;
+
+      return {
+        url: s.url,
+        quality: s.quality,
+        format: s.format,
+        provider: s.provider,
+        label,
+      };
+    }),
 
     note: unique.length
       ? null
-      : "These manifests returned no recognizable HLS/MP4 streams for this selection.",
+      : "The configured manifests returned no recognizable direct HLS/MP4 streams for this selection.",
   });
 }
