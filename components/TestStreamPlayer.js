@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useEffect, useRef, useState } from "react";
@@ -141,7 +142,7 @@ export default function TestStreamPlayer({
   id,
   type = "movie",
   seasons = [],
-  sourceEndpoint = "/api/apple-streams",
+  sourceEndpoint = "/api/test-stream",
 }) {
   const videoRef = useRef(null);
 
@@ -209,7 +210,7 @@ export default function TestStreamPlayer({
     episode: String(episode),
   }).toString();
 
-  // Load sources from the Apple Streams API.
+  // Load sources from the configured stream API.
   useEffect(() => {
     const controller = new AbortController();
 
@@ -231,7 +232,7 @@ export default function TestStreamPlayer({
 
     const requestUrl = `${sourceEndpoint}?${query.toString()}`;
 
-    console.log("[YMCINEMA Apple Streams] Request:", requestUrl);
+    console.log("[YMCINEMA Streams] Request:", requestUrl);
 
     fetch(requestUrl, {
       signal: controller.signal,
@@ -250,8 +251,8 @@ export default function TestStreamPlayer({
           );
         }
 
-        console.log("[YMCINEMA Apple Streams] HTTP:", response.status);
-        console.log("[YMCINEMA Apple Streams] Response:", data);
+        console.log("[YMCINEMA Streams] HTTP:", response.status);
+        console.log("[YMCINEMA Streams] Response:", data);
 
         if (!response.ok) {
           throw new Error(
@@ -308,7 +309,7 @@ export default function TestStreamPlayer({
           err.name !== "AbortError" &&
           !controller.signal.aborted
         ) {
-          console.error("[YMCINEMA Apple Streams] Loading failed:", err);
+          console.error("[YMCINEMA Streams] Loading failed:", err);
           setError(err.message || "Unable to load sources");
         }
       })
