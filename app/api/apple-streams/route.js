@@ -75,7 +75,6 @@ function qualityOf(text) {
     : "Video";
 }
 
-// Recognize Safari-compatible HLS and MP4 sources.
 function formatOf(url, hint) {
   let path;
 
@@ -152,8 +151,7 @@ function usableStream(s, provider) {
   };
 }
 
-// Temporary diagnostic logging: tells us whether Vercel can reach
-// each provider and whether its streams pass our format checks.
+// Fetch streams with browser-like headers and diagnostic logging.
 async function requestStreams(manifest, provider, mediaType, mediaId) {
   try {
     const endpoint = streamEndpoint(
@@ -163,7 +161,13 @@ async function requestStreams(manifest, provider, mediaType, mediaId) {
     );
 
     const resp = await fetch(endpoint, {
-      headers: { Accept: "application/json" },
+      headers: {
+        Accept: "application/json",
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+        Referer: "https://cncverse.dpdns.org/",
+        Origin: "https://cncverse.dpdns.org",
+      },
       cache: "no-store",
       signal: AbortSignal.timeout(15000),
     });
