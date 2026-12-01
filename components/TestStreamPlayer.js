@@ -1,3 +1,4 @@
+
 "use client";
 
 import { useEffect, useRef, useState } from "react";
@@ -80,7 +81,7 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
   const [audioChoice, setAudioChoice] = useState("default");
   const [subtitleChoice, setSubtitleChoice] = useState("off");
   const [subtitleError, setSubtitleError] = useState("");
-  const [menu, setMenu] = useState(null); // null | "root" | "audio" | "subtitles"
+  const [menu, setMenu] = useState(null);
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
@@ -98,7 +99,9 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
   const [message, setMessage] = useState("");
   const [applePlayback, setApplePlayback] = useState(false);
   const [nativePlayer, setNativePlayer] = useState(false);
+
   useEffect(() => { setApplePlayback(usesApplePlayback()); }, []);
+
   const initialSeason = seasons.find(s => s.number === 1) ?? seasons.find(s => s.number > 0) ?? seasons[0];
   const [season, setSeason] = useState(initialSeason?.number ?? 1);
   const [episode, setEpisode] = useState(1);
@@ -107,34 +110,176 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
 
   const subtitleQuery = new URLSearchParams({ type, id: String(id), season: String(season), episode: String(episode) }).toString();
 
+  // Load existing YMCINEMA sources and CNCVerse directly in the browser.
+  // This avoids the server-side CNCVerse request that returns HTTP 403.
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true); setError(""); setMessage(""); setOptions([]); setSelected(-1);
+
+    setLoading(true);
+    setError("");
+    setMessage("");
+    setOptions([]);
+    setSelected(-1);
+
     const query = new URLSearchParams({ type, id: String(id) });
-    if (type === "tv") { query.set("season", String(season)); query.set("episode", String(episode)); }
-    fetch(`${sourceEndpoint}?${query.toString()}`, { signal: controller.signal, cache: "no-store" })
-      .then(async r => {
-        const data = await r.json();
-        if (!r.ok) throw new Error(data.error || "Unable to retrieve streams");
-        setOptions(data.streams || []);
+
+    if (type === "tv") {
+      query.set("season", String(season));
+      query.set("episode", String(episode));
+    }
+
+    // Existing YMCINEMA sources, including the configured Pengu source.
+    const existingPromise = fetch(
+      `${sourceEndpoint}?${query.toString()}`,
+      { signal: controller.signal, cache: "no-store" }
+    )
+      .then(async response => {
+        const data = await response.json();
+        if (!response.ok) {
+          throw new Error(data.error || "Unable to retrieve existing streams");
+        }
+        return Array.isArray(data.streams) ? data.streams : [];
       })
-      .catch(err => { if (err.name !== "AbortError") setError(err.message || "Unable to load sources"); })
-      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
+      .catch(error => {
+        if (error.name === "AbortError") throw error;
+        return [];
+      });
+
+    // CNCVerse is fetched directly by the visitor's browser.
+    const cncType = type === "tv" ? "series" : "movie";
+
+    const cncId = type === "tv"
+      ? `tmdb:${id}:${Number(season)}:${Number(episode)}`
+      : `tmdb:${id}`;
+
+    const cncUrl =
+      `https://cncverse.dpdns.org/u/p_jvnbfxqzqi3vsi/stream/${cncType}/${encodeURIComponent(cncId)}.json`;
+
+    const cncPromise = fetch(cncUrl, {
+      signal: controller.signal,
+      cache: "no-store"
+    })
+      .then(async response => {
+        if (!response.ok) return [];
+
+        const data = await response.json();
+
+        return (Array.isArray(data.streams) ? data.streams : [])
+          .filter(stream =>
+            typeof stream.url === "string" &&
+            stream.url.startsWith("https://")
+          )
+          .map(stream => {
+            const details = [
+              stream.title,
+              stream.name,
+              stream.description,
+              stream.url
+            ].filter(Boolean).join(" ");
+
+            let format = null;
+
+            if (/\b(HLS|M3U8)\b/i.test(details)) {
+              format = "HLS";
+            } else if (/\bMP4\b/i.test(details)) {
+              format = "MP4";
+            }
+
+            if (!format) return null;
+
+            const qualityMatch = details.match(
+              /2160p|1080p|720p|480p|360p|4K/i
+            );
+
+            let quality = qualityMatch
+              ? qualityMatch[0].toUpperCase()
+              : "Video";
+
+            if (quality === "2160P") quality = "4K";
+
+            return {
+              url: stream.url,
+              format,
+              quality,
+              label: `CNCVerse · ${format}`,
+              provider: "CNCVerse"
+            };
+          })
+          .filter(Boolean);
+      })
+      .catch(error => {
+        if (error.name === "AbortError") throw error;
+        return [];
+      });
+
+    Promise.all([existingPromise, cncPromise])
+      .then(([existingStreams, cncStreams]) => {
+        if (controller.signal.aborted) return;
+
+        // Preserve existing sources and add CNCVerse without duplicate URLs.
+        const combined = [...existingStreams, ...cncStreams];
+        const seen = new Set();
+
+        const unique = combined.filter(stream => {
+          if (!stream?.url || seen.has(stream.url)) return false;
+          seen.add(stream.url);
+          return true;
+        });
+
+        // Show HLS options before MP4 options.
+        unique.sort((a, b) => {
+          if (a.format === "HLS" && b.format !== "HLS") return -1;
+          if (b.format === "HLS" && a.format !== "HLS") return 1;
+          return 0;
+        });
+
+        setOptions(unique);
+
+        if (unique.length === 0) {
+          setMessage("No playable HLS or MP4 streams were returned by the available sources.");
+        }
+      })
+      .catch(error => {
+        if (error.name !== "AbortError" && !controller.signal.aborted) {
+          setError(error.message || "Unable to load sources");
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+
     return () => controller.abort();
   }, [id, type, season, episode, sourceEndpoint]);
 
   // A separate Stremio subtitle add-on may provide English subtitles even if
   // the streaming URL does not expose embedded browser-readable text tracks.
   useEffect(() => {
-    if (selected < 0) { setExternalSubtitles([]); return; }
+    if (selected < 0) {
+      setExternalSubtitles([]);
+      return;
+    }
+
     const controller = new AbortController();
     setLoadingSubtitles(true);
     setExternalSubtitles([]);
-    fetch(`/api/test-subtitles?${subtitleQuery}`, { signal: controller.signal, cache: "no-store" })
+
+    fetch(`/api/test-subtitles?${subtitleQuery}`, {
+      signal: controller.signal,
+      cache: "no-store"
+    })
       .then(r => r.ok ? r.json() : { subtitles: [] })
-      .then(data => { if (!controller.signal.aborted) setExternalSubtitles(Array.isArray(data.subtitles) ? data.subtitles : []); })
-      .catch(() => { if (!controller.signal.aborted) setExternalSubtitles([]); })
-      .finally(() => { if (!controller.signal.aborted) setLoadingSubtitles(false); });
+      .then(data => {
+        if (!controller.signal.aborted) {
+          setExternalSubtitles(Array.isArray(data.subtitles) ? data.subtitles : []);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setExternalSubtitles([]);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingSubtitles(false);
+      });
+
     return () => controller.abort();
   }, [selected, subtitleQuery]);
 
@@ -148,18 +293,21 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
     if (!tracks) return;
 
     const observed = new Set();
-    const positioned = new WeakSet(); // Avoid re-styling every cue on each dialogue change.
-    const isSubtitle = track => track && (track.kind === "subtitles" || track.kind === "captions");
+    const positioned = new WeakSet();
+
+    const isSubtitle = track =>
+      track && (track.kind === "subtitles" || track.kind === "captions");
+
     const positionCues = track => {
       if (!isSubtitle(track)) return;
       const cues = track.cues || track.activeCues;
       if (!cues) return;
+
       for (let index = 0; index < cues.length; index++) {
         const cue = cues[index];
         if (!cue || positioned.has(cue)) continue;
-        // Some browsers expose only generic/readonly TextTrackCues. Do not
-        // disturb playback if that subtitle format cannot be repositioned.
         if (!("line" in cue) || !("snapToLines" in cue)) continue;
+
         try {
           if (cue.snapToLines !== false) cue.snapToLines = false;
           if (cue.line !== 82) cue.line = 82;
@@ -168,13 +316,18 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
         } catch { /* Keep the source's normal subtitle rendering. */ }
       }
     };
+
     const observe = track => {
       if (!isSubtitle(track) || observed.has(track)) return;
       observed.add(track);
       track.addEventListener?.("cuechange", onCueChange);
       positionCues(track);
     };
-    function onCueChange(event) { positionCues(event.currentTarget); }
+
+    function onCueChange(event) {
+      positionCues(event.currentTarget);
+    }
+
     const scan = () => {
       for (let index = 0; index < tracks.length; index++) {
         const track = tracks[index];
@@ -182,11 +335,17 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
         positionCues(track);
       }
     };
-    const onAdded = event => { observe(event.track); positionCues(event.track); };
+
+    const onAdded = event => {
+      observe(event.track);
+      positionCues(event.track);
+    };
+
     tracks.addEventListener?.("addtrack", onAdded);
     tracks.addEventListener?.("change", scan);
     video.addEventListener("loadedmetadata", scan);
     scan();
+
     return () => {
       tracks.removeEventListener?.("addtrack", onAdded);
       tracks.removeEventListener?.("change", scan);
@@ -205,35 +364,43 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
     let cancelled = false;
     const video = videoRef.current;
     if (!video || selected < 0 || !options[selected]) return;
+
     const item = options[selected];
-    // Every deliberate Watch selection requests playback. Preserve sound rather
-    // than silently muting the movie to bypass a browser's autoplay policy.
-    // WebKit often requires an explicit tap to start video with sound. The
-    // Watch click is followed by asynchronous membership checks, so its user
-    // activation cannot reliably survive until this effect runs.
+
     let autoplayRequested = !applePlayback;
     let startupTimer = null;
     let failed = false;
+
     function failSource(reason) {
       if (cancelled || failed) return;
       failed = true;
       autoplayRequested = false;
       window.clearTimeout(startupTimer);
       video.pause();
-      if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
+
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+
       video.removeAttribute("src");
       video.load();
       setPlaying(false);
       setError(reason);
-      playbackGate.end(); // A failed Watch option must not use up a stream slot.
+      playbackGate.end();
     }
+
     let autoplayPending = false;
+
     function startSelectedStream() {
       if (cancelled || !autoplayRequested || autoplayPending || !video.paused) return;
-      if (!video.src && !video.currentSrc) return; // HLS may not be attached yet.
+      if (!video.src && !video.currentSrc) return;
+
       autoplayPending = true;
+
       try {
         const attempt = video.play();
+
         if (attempt?.then) {
           attempt.then(() => {
             autoplayPending = false;
@@ -242,12 +409,11 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
           }).catch(err => {
             autoplayPending = false;
             if (cancelled) return;
+
             if (err?.name === "NotAllowedError") {
-              autoplayRequested = false; // Avoid endlessly retrying a blocked play.
+              autoplayRequested = false;
               setMessage("Your browser blocked automatic playback. Press Play to start.");
             }
-            // AbortError can occur during source transitions; a readiness
-            // event will retry if the current source is still selected.
           });
         } else {
           autoplayPending = false;
@@ -255,56 +421,120 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
         }
       } catch (err) {
         autoplayPending = false;
+
         if (!cancelled && err?.name === "NotAllowedError") {
           autoplayRequested = false;
           setMessage("Your browser blocked automatic playback. Press Play to start.");
         }
       }
     }
+
     setMessage(applePlayback ? "On Apple devices, tap Play after selecting a compatible stream." : "");
-    setError(""); setSubtitleError(""); setMenu(null);
-    setPlaying(false); setCurrentTime(0); setDuration(0); setControlsVisible(true);
-    seekGestureRef.current = false; setSeekPreview(null); setBufferedEnd(0);
+    setError("");
+    setSubtitleError("");
+    setMenu(null);
+    setPlaying(false);
+    setCurrentTime(0);
+    setDuration(0);
+    setControlsVisible(true);
+    seekGestureRef.current = false;
+    setSeekPreview(null);
+    setBufferedEnd(0);
     lastPointerRef.current = null;
-    video.pause(); video.removeAttribute("src"); video.load();
-    if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
+
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+
+    if (hlsRef.current) {
+      hlsRef.current.destroy();
+      hlsRef.current = null;
+    }
+
     if (externalTrackRef.current) {
       externalTrackRef.current.track.mode = "disabled";
       externalTrackRef.current.remove();
       externalTrackRef.current = null;
     }
-    setAudioTracks([]); setSubtitleTracks([]);
-    setAudioChoice("default"); setSubtitleChoice("off");
+
+    setAudioTracks([]);
+    setSubtitleTracks([]);
+    setAudioChoice("default");
+    setSubtitleChoice("off");
 
     function syncTracks() {
       if (cancelled) return;
+
       const hls = hlsRef.current;
       const hlsAudio = hls?.audioTracks || [];
       const hlsSubtitles = hls?.subtitleTracks || [];
+
       if (hlsAudio.length) {
-        setAudioTracks(hlsAudio.map((track, index) => ({ key: `hls:${index}`, label: audioTrackLabel(track, index) })));
-        setAudioChoice(hls.audioTrack >= 0 ? `hls:${hls.audioTrack}` : `hls:0`);
+        setAudioTracks(hlsAudio.map((track, index) => ({
+          key: `hls:${index}`,
+          label: audioTrackLabel(track, index)
+        })));
+
+        setAudioChoice(hls.audioTrack >= 0 ? `hls:${hls.audioTrack}` : "hls:0");
       } else {
         const tracks = video.audioTracks;
-        const list = Array.from({ length: tracks?.length || 0 }, (_, index) => ({ key: `native:${index}`, label: audioTrackLabel(tracks[index], index) }));
+        const list = Array.from(
+          { length: tracks?.length || 0 },
+          (_, index) => ({
+            key: `native:${index}`,
+            label: audioTrackLabel(tracks[index], index)
+          })
+        );
+
         setAudioTracks(list);
-        setAudioChoice(list.length ? `native:${Array.from({ length: tracks.length }, (_, i) => i).find(i => tracks[i].enabled) ?? 0}` : "default");
+
+        setAudioChoice(
+          list.length
+            ? `native:${Array.from({ length: tracks.length }, (_, i) => i).find(i => tracks[i].enabled) ?? 0}`
+            : "default"
+        );
       }
+
       if (hlsSubtitles.length) {
-        setSubtitleTracks(hlsSubtitles.map((track, index) => ({ key: `hls:${index}`, label: trackName(track, index, "Subtitle") })));
-        setSubtitleChoice(previous => previous.startsWith("external:") ? previous : hls.subtitleTrack >= 0 && hls.subtitleDisplay ? `hls:${hls.subtitleTrack}` : "off");
+        setSubtitleTracks(hlsSubtitles.map((track, index) => ({
+          key: `hls:${index}`,
+          label: trackName(track, index, "Subtitle")
+        })));
+
+        setSubtitleChoice(previous =>
+          previous.startsWith("external:")
+            ? previous
+            : hls.subtitleTrack >= 0 && hls.subtitleDisplay
+              ? `hls:${hls.subtitleTrack}`
+              : "off"
+        );
       } else {
         const tracks = video.textTracks;
         const list = [];
+
         for (let index = 0; index < (tracks?.length || 0); index++) {
           const track = tracks[index];
-          if ((track.kind === "subtitles" || track.kind === "captions") && track !== externalTrackRef.current?.track) {
-            list.push({ key: `native:${index}`, label: trackName(track, list.length, "Subtitle") });
+
+          if (
+            (track.kind === "subtitles" || track.kind === "captions") &&
+            track !== externalTrackRef.current?.track
+          ) {
+            list.push({
+              key: `native:${index}`,
+              label: trackName(track, list.length, "Subtitle")
+            });
           }
         }
+
         setSubtitleTracks(list);
-        const active = list.find(item => tracks[Number(item.key.split(":")[1])].mode === "showing");
-        setSubtitleChoice(previous => previous.startsWith("external:") ? previous : active?.key || "off");
+
+        const active = list.find(
+          item => tracks[Number(item.key.split(":")[1])].mode === "showing"
+        );
+
+        setSubtitleChoice(previous =>
+          previous.startsWith("external:") ? previous : active?.key || "off"
+        );
       }
     }
 
@@ -313,14 +543,18 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
       startupTimer = null;
       if (applePlayback) setMessage("");
     }
+
     video.addEventListener("loadedmetadata", onMetadataReady);
+
     const trackEvents = ["loadedmetadata", "loadeddata"];
     trackEvents.forEach(event => video.addEventListener(event, syncTracks));
-    // Also start when native media becomes ready, including HLS on Safari.
+
     const autoplayEvents = ["loadedmetadata", "canplay"];
     autoplayEvents.forEach(event => video.addEventListener(event, startSelectedStream));
+
     const nativeAudio = video.audioTracks;
     const nativeText = video.textTracks;
+
     nativeAudio?.addEventListener?.("addtrack", syncTracks);
     nativeAudio?.addEventListener?.("removetrack", syncTracks);
     nativeAudio?.addEventListener?.("change", syncTracks);
@@ -330,7 +564,10 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
 
     async function load() {
       try {
-        const isHls = item.format === "HLS" || /\.m3u8(?:[?#]|$)/i.test(item.url);
+        const isHls =
+          item.format === "HLS" ||
+          /\.m3u8(?:[?#]|$)/i.test(item.url);
+
         if (isHls && video.canPlayType("application/vnd.apple.mpegurl")) {
           video.src = item.url;
           video.load();
@@ -338,16 +575,29 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
         } else if (isHls) {
           const { default: Hls } = await import("hls.js");
           if (cancelled) return;
-          if (!Hls.isSupported()) { failSource("This browser cannot play this HLS stream."); return; }
+
+          if (!Hls.isSupported()) {
+            failSource("This browser cannot play this HLS stream.");
+            return;
+          }
+
           const hls = new Hls({ enableWorker: true });
           hlsRef.current = hls;
-          [Hls.Events.MANIFEST_PARSED, Hls.Events.AUDIO_TRACKS_UPDATED,
-            Hls.Events.AUDIO_TRACK_SWITCHED, Hls.Events.SUBTITLE_TRACKS_UPDATED,
-            Hls.Events.SUBTITLE_TRACK_SWITCH].filter(Boolean).forEach(event => hls.on(event, syncTracks));
+
+          [
+            Hls.Events.MANIFEST_PARSED,
+            Hls.Events.AUDIO_TRACKS_UPDATED,
+            Hls.Events.AUDIO_TRACK_SWITCHED,
+            Hls.Events.SUBTITLE_TRACKS_UPDATED,
+            Hls.Events.SUBTITLE_TRACK_SWITCH
+          ].filter(Boolean).forEach(event => hls.on(event, syncTracks));
+
           hls.on(Hls.Events.ERROR, (_event, data) => {
-            if (data.fatal && !cancelled) failSource("This HLS stream could not load. The source may block browser access or use unsupported codecs.");
+            if (data.fatal && !cancelled) {
+              failSource("This HLS stream could not load. The source may block browser access or use unsupported codecs.");
+            }
           });
-          // HLS.js needs its manifest and media attached before play().
+
           hls.on(Hls.Events.MANIFEST_PARSED, startSelectedStream);
           hls.loadSource(item.url);
           hls.attachMedia(video);
@@ -356,9 +606,7 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
           video.load();
           startSelectedStream();
         }
-        // Some provider URLs don't have a file extension. On Safari these can
-        // remain black at 0:00 indefinitely without firing a media error.
-        // Report the failure and release the private stream slot instead.
+
         if (applePlayback && !failed && !cancelled) {
           startupTimer = window.setTimeout(() => {
             if (!cancelled && !failed && video.readyState < 1) {
@@ -370,59 +618,90 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
         if (!cancelled) failSource("Couldn't initialize this browser player.");
       }
     }
+
     load();
+
     return () => {
       cancelled = true;
       window.clearTimeout(startupTimer);
       video.removeEventListener("loadedmetadata", onMetadataReady);
       trackEvents.forEach(event => video.removeEventListener(event, syncTracks));
       autoplayEvents.forEach(event => video.removeEventListener(event, startSelectedStream));
+
       nativeAudio?.removeEventListener?.("addtrack", syncTracks);
       nativeAudio?.removeEventListener?.("removetrack", syncTracks);
       nativeAudio?.removeEventListener?.("change", syncTracks);
       nativeText?.removeEventListener?.("addtrack", syncTracks);
       nativeText?.removeEventListener?.("removetrack", syncTracks);
       nativeText?.removeEventListener?.("change", syncTracks);
+
       if (externalTrackRef.current) {
         externalTrackRef.current.track.mode = "disabled";
-        externalTrackRef.current.remove(); externalTrackRef.current = null;
+        externalTrackRef.current.remove();
+        externalTrackRef.current = null;
       }
-      if (hlsRef.current) { hlsRef.current.destroy(); hlsRef.current = null; }
-      video.pause(); video.removeAttribute("src"); video.load();
+
+      if (hlsRef.current) {
+        hlsRef.current.destroy();
+        hlsRef.current = null;
+      }
+
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
     };
   }, [selected, options, applePlayback]);
 
   async function chooseWatch(index) {
     setError('');
+
     const requested = options[index];
+
     if (applePlayback && requested?.format === "MKV") {
-      // Browsers on iPhone/iPad can't decode arbitrary Matroska sources.
-      // Avoid allocating a stream slot for a source that cannot start.
       setError("This MKV Watch option isn't supported by Safari/iPhone. Try an HLS or compatible MP4 source; the provider must convert MKV to an Apple-supported format.");
       return;
     }
+
     const permission = await playbackGate.begin();
+
     if (!permission.ok) {
       setError(permission.error + ' Go to My Account if you need to register your device.');
       return;
     }
+
     if (selected === index) {
-      videoRef.current?.play().catch(() => setMessage('Press Play to start this stream.'));
-    } else setSelected(index);
+      videoRef.current?.play().catch(() =>
+        setMessage('Press Play to start this stream.')
+      );
+    } else {
+      setSelected(index);
+    }
   }
 
   function chooseAudio(value) {
-    if (value === "default") { setAudioChoice("default"); setMenu(null); return; }
+    if (value === "default") {
+      setAudioChoice("default");
+      setMenu(null);
+      return;
+    }
+
     const video = videoRef.current;
     const [kind, indexText] = value.split(":");
     const index = Number(indexText);
+
     try {
       if (kind === "hls" && hlsRef.current && index >= 0 && index < hlsRef.current.audioTracks.length) {
         hlsRef.current.audioTrack = index;
       } else if (kind === "native" && video?.audioTracks && index >= 0 && index < video.audioTracks.length) {
-        for (let i = 0; i < video.audioTracks.length; i++) video.audioTracks[i].enabled = i === index;
-      } else return;
-      setAudioChoice(value); setMenu(null);
+        for (let i = 0; i < video.audioTracks.length; i++) {
+          video.audioTracks[i].enabled = i === index;
+        }
+      } else {
+        return;
+      }
+
+      setAudioChoice(value);
+      setMenu(null);
     } catch { /* Keep existing playable track. */ }
   }
 
@@ -437,42 +716,70 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
   function chooseSubtitle(value) {
     const video = videoRef.current;
     if (!video) return;
+
     setSubtitleError("");
+
     const [kind, indexText] = value.split(":");
     const index = Number(indexText);
+
     try {
       clearExternalTrack();
+
       if (hlsRef.current?.subtitleTracks?.length) {
         hlsRef.current.subtitleTrack = kind === "hls" ? index : -1;
         hlsRef.current.subtitleDisplay = kind === "hls";
       }
-      // Switch off any native cues when using the add-on fallback or HLS.
+
       if (kind !== "hls" && video.textTracks) {
         for (let i = 0; i < video.textTracks.length; i++) {
           const track = video.textTracks[i];
+
           if (track.kind === "subtitles" || track.kind === "captions") {
             track.mode = kind === "native" && i === index ? "showing" : "disabled";
           }
         }
       }
+
       if (kind === "external") {
         const item = externalSubtitles.find(subtitle => subtitle.index === index);
         if (!item) return;
+
         const el = document.createElement("track");
         el.kind = "subtitles";
         el.label = item.label;
-        el.srclang = ({ eng: "en", hin: "hi", spa: "es", por: "pt", fre: "fr", fra: "fr", ger: "de", deu: "de", jpn: "ja", kor: "ko" })[item.lang] || item.lang || "und";
+        el.srclang = ({
+          eng: "en",
+          hin: "hi",
+          spa: "es",
+          por: "pt",
+          fre: "fr",
+          fra: "fr",
+          ger: "de",
+          deu: "de",
+          jpn: "ja",
+          kor: "ko"
+        })[item.lang] || item.lang || "und";
+
         el.src = `/api/test-subtitles?${subtitleQuery}&track=${index}`;
         el.default = true;
-        el.addEventListener("load", () => { if (externalTrackRef.current === el) el.track.mode = "showing"; });
-        el.addEventListener("error", () => {
-          if (externalTrackRef.current === el) setSubtitleError("This subtitle file could not load. Try another English track.");
+
+        el.addEventListener("load", () => {
+          if (externalTrackRef.current === el) el.track.mode = "showing";
         });
+
+        el.addEventListener("error", () => {
+          if (externalTrackRef.current === el) {
+            setSubtitleError("This subtitle file could not load. Try another English track.");
+          }
+        });
+
         externalTrackRef.current = el;
         video.appendChild(el);
         el.track.mode = "showing";
       }
-      setSubtitleChoice(value); setMenu(null);
+
+      setSubtitleChoice(value);
+      setMenu(null);
     } catch {
       setSubtitleError("This browser could not switch that subtitle track.");
     }
@@ -481,24 +788,28 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
   function togglePlayback() {
     const video = videoRef.current;
     if (!video) return;
-    if (video.paused) video.play().catch(err => {
-      if (err?.name === "NotAllowedError") setMessage("Tap Play to start video. Your browser blocked automatic playback with sound.");
-      else {
-        setError("This Watch option couldn't play on your browser. Try a compatible HLS/MP4 source.");
-        playbackGate.end();
-      }
-    });
-    else video.pause();
+
+    if (video.paused) {
+      video.play().catch(err => {
+        if (err?.name === "NotAllowedError") {
+          setMessage("Tap Play to start video. Your browser blocked automatic playback with sound.");
+        } else {
+          setError("This Watch option couldn't play on your browser. Try a compatible HLS/MP4 source.");
+          playbackGate.end();
+        }
+      });
+    } else {
+      video.pause();
+    }
   }
 
-  // Seeking is independent of the player controls overlay. A full-size range
-  // target allows click-anywhere seeking; a drag previews locally and only
-  // commits the new position on release (avoids dozens of network seeks).
   function seek(value) {
     const video = videoRef.current;
     if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return;
+
     const target = Math.max(0, Math.min(video.duration, Number(value)));
     if (!Number.isFinite(target)) return;
+
     try {
       video.currentTime = target;
       setCurrentTime(target);
@@ -508,38 +819,53 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
   function progressTimeAt(event) {
     const bounds = event.currentTarget.getBoundingClientRect();
     if (!duration || !bounds.width) return null;
-    return Math.max(0, Math.min(duration, ((event.clientX - bounds.left) / bounds.width) * duration));
+
+    return Math.max(
+      0,
+      Math.min(duration, ((event.clientX - bounds.left) / bounds.width) * duration)
+    );
   }
 
   function progressPointerDown(event) {
     if (event.pointerType === "mouse" && event.button !== 0) return;
+
     const target = progressTimeAt(event);
     if (target === null) return;
+
     seekGestureRef.current = true;
     setSeekPreview(target);
-    seek(target); // Jump immediately when clicking anywhere on the timeline.
+    seek(target);
     revealControls();
   }
 
   function progressPointerUp(event) {
     if (!seekGestureRef.current) return;
+
     const target = progressTimeAt(event);
     seekGestureRef.current = false;
+
     if (target !== null) seek(target);
+
     setSeekPreview(null);
     revealControls();
   }
 
   function progressChange(event) {
     const target = Number(event.target.value);
-    if (seekGestureRef.current) setSeekPreview(target);
-    else seek(target); // Keyboard and assistive technology still seek normally.
+
+    if (seekGestureRef.current) {
+      setSeekPreview(target);
+    } else {
+      seek(target);
+    }
+
     revealControls();
   }
 
   function syncBuffered() {
     const video = videoRef.current;
     if (!video || !video.buffered?.length) return;
+
     try {
       setBufferedEnd(video.buffered.end(video.buffered.length - 1));
     } catch { /* Buffered ranges can change during source transitions. */ }
@@ -548,37 +874,49 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
   function changeVolume(value) {
     const video = videoRef.current;
     if (!video) return;
+
     const next = Number(value);
     video.volume = next;
     video.muted = next === 0;
-    setVolume(next); setMuted(next === 0);
+    setVolume(next);
+    setMuted(next === 0);
   }
 
   async function toggleFullscreen() {
     try {
-      if (document.fullscreenElement) await document.exitFullscreen();
-      else if (playerRef.current?.requestFullscreen) await playerRef.current.requestFullscreen();
-      else if (videoRef.current?.webkitEnterFullscreen) videoRef.current.webkitEnterFullscreen(); // Older iOS fallback
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (playerRef.current?.requestFullscreen) {
+        await playerRef.current.requestFullscreen();
+      } else if (videoRef.current?.webkitEnterFullscreen) {
+        videoRef.current.webkitEnterFullscreen();
+      }
     } catch { /* Fullscreen is restricted on some mobile browsers. */ }
   }
 
   function onVideoError() {
     if (selected < 0) return;
+
     const code = videoRef.current?.error?.code;
-    const detail = code === 4 ? "The media format or codec is not supported in this browser."
-      : code === 3 ? "This browser couldn't decode the video/audio."
-      : code === 2 ? "The video request failed. The media host may block Safari or the connection."
-      : "This stream isn't playable or reachable in this browser.";
+
+    const detail = code === 4
+      ? "The media format or codec is not supported in this browser."
+      : code === 3
+        ? "This browser couldn't decode the video/audio."
+        : code === 2
+          ? "The video request failed. The media host may block Safari or the connection."
+          : "This stream isn't playable or reachable in this browser.";
+
     setError(`${detail} Try a different Watch option, preferably HLS or MP4 on Apple devices.`);
     playbackGate.end();
   }
 
-  // Keep controls visible while paused or while a selection menu is open.
-  // Once a movie is playing, fade the overlays away after a short idle period.
   function handlePointerMove(event) {
     if (event.pointerType === "touch") return;
+
     const next = { x: event.clientX, y: event.clientY };
     const last = lastPointerRef.current;
+
     if (!last || Math.hypot(next.x - last.x, next.y - last.y) >= 3) {
       lastPointerRef.current = next;
       revealControls();
@@ -588,18 +926,27 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
   function revealControls() {
     setControlsVisible(true);
     window.clearTimeout(hideControlsTimer.current);
+
     if (videoRef.current && !videoRef.current.paused && !menu) {
-      hideControlsTimer.current = window.setTimeout(() => setControlsVisible(false), 3200);
+      hideControlsTimer.current = window.setTimeout(
+        () => setControlsVisible(false),
+        3200
+      );
     }
   }
 
   useEffect(() => {
     window.clearTimeout(hideControlsTimer.current);
+
     if (playing && !menu && selected >= 0) {
-      hideControlsTimer.current = window.setTimeout(() => setControlsVisible(false), 3200);
+      hideControlsTimer.current = window.setTimeout(
+        () => setControlsVisible(false),
+        3200
+      );
     } else {
       setControlsVisible(true);
     }
+
     return () => window.clearTimeout(hideControlsTimer.current);
   }, [playing, menu, selected]);
 
@@ -611,65 +958,126 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
   function skipBy(seconds) {
     const video = videoRef.current;
     if (!video || selected < 0) return;
+
     const availableEnd = Number.isFinite(video.duration) && video.duration > 0
       ? video.duration
       : (video.seekable.length ? video.seekable.end(video.seekable.length - 1) : null);
+
     if (availableEnd == null) return;
+
     const start = video.seekable.length ? video.seekable.start(0) : 0;
-    const target = Math.max(start, Math.min(availableEnd, (Number.isFinite(video.currentTime) ? video.currentTime : start) + seconds));
+
+    const target = Math.max(
+      start,
+      Math.min(
+        availableEnd,
+        (Number.isFinite(video.currentTime) ? video.currentTime : start) + seconds
+      )
+    );
+
     video.currentTime = target;
     setCurrentTime(target);
     setSkipToast(seconds > 0 ? "+10s" : "−10s");
+
     window.clearTimeout(skipToastTimer.current);
     skipToastTimer.current = window.setTimeout(() => setSkipToast(""), 850);
+
     revealControls();
   }
 
   function toggleMute() {
     const video = videoRef.current;
-    if (video) { video.muted = !video.muted; setMuted(video.muted); }
+
+    if (video) {
+      video.muted = !video.muted;
+      setMuted(video.muted);
+    }
+
     revealControls();
   }
 
-  // Scope shortcuts to the active watch page, with no interference to text
-  // inputs, buttons, menus, or other interactive parts of the website.
   useEffect(() => {
     if (selected < 0) return;
+
     const onKeyDown = event => {
       if (event.altKey || event.ctrlKey || event.metaKey) return;
+
       const element = event.target;
-      if (element?.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(element?.tagName)) return;
+
+      if (
+        element?.isContentEditable ||
+        ["INPUT", "TEXTAREA", "SELECT"].includes(element?.tagName)
+      ) return;
+
       const wrap = playerRef.current;
       const root = wrap?.closest(".test-stream-layout");
+
       if (!wrap || !root) return;
+
       const active = document.activeElement;
-      const elsewhere = active && active !== document.body && active !== document.documentElement && !root.contains(active);
+
+      const elsewhere =
+        active &&
+        active !== document.body &&
+        active !== document.documentElement &&
+        !root.contains(active);
+
       if (elsewhere && document.fullscreenElement !== wrap) return;
+
       const box = wrap.getBoundingClientRect();
-      if (document.fullscreenElement !== wrap && (box.bottom <= 0 || box.top >= window.innerHeight)) return;
+
+      if (
+        document.fullscreenElement !== wrap &&
+        (box.bottom <= 0 || box.top >= window.innerHeight)
+      ) return;
+
       const onButton = element?.tagName === "BUTTON" || element?.tagName === "A";
+
       switch (event.code) {
         case "Space":
         case "KeyK":
-          // Focused buttons need their native Space/Enter behavior, not two toggles.
           if (onButton || event.repeat) return;
-          event.preventDefault(); togglePlayback(); revealControls(); break;
+          event.preventDefault();
+          togglePlayback();
+          revealControls();
+          break;
+
         case "ArrowLeft":
-          event.preventDefault(); skipBy(-10); break;
+          event.preventDefault();
+          skipBy(-10);
+          break;
+
         case "ArrowRight":
-          event.preventDefault(); skipBy(10); break;
+          event.preventDefault();
+          skipBy(10);
+          break;
+
         case "KeyF":
           if (onButton) return;
-          event.preventDefault(); toggleFullscreen(); revealControls(); break;
+          event.preventDefault();
+          toggleFullscreen();
+          revealControls();
+          break;
+
         case "KeyM":
           if (onButton) return;
-          event.preventDefault(); toggleMute(); break;
-        case "Escape":
-          if (menu) { event.preventDefault(); setMenu(null); revealControls(); }
+          event.preventDefault();
+          toggleMute();
           break;
-        default: break;
+
+        case "Escape":
+          if (menu) {
+            event.preventDefault();
+            setMenu(null);
+            revealControls();
+          }
+          break;
+
+        default:
+          break;
       }
     };
+
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [selected, menu, options, playing]);
@@ -688,38 +1096,97 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
           aria-label="YMCINEMA video player; Space play or pause, arrow keys skip ten seconds"
         >
           {selected < 0 && (
-            <div className="test-stream-idle"><span className="test-stream-idle-icon">▶</span><h2>Choose a stream</h2><p>Select a Watch option to start watching.</p></div>
+            <div className="test-stream-idle">
+              <span className="test-stream-idle-icon">▶</span>
+              <h2>Choose a stream</h2>
+              <p>Select a Watch option to start watching.</p>
+            </div>
           )}
+
           <video
-            ref={videoRef} className={selected < 0 ? "test-stream-video-hidden" : "test-stream-video"}
-            playsInline autoPlay={!applePlayback} controls={applePlayback && nativePlayer} preload="metadata" onError={onVideoError} aria-label="Movie playback"
-            onClick={() => { if (selected >= 0 && !nativePlayer) { togglePlayback(); revealControls(); } }}
-            onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
-            onTimeUpdate={event => { if (!seekGestureRef.current) setCurrentTime(event.currentTarget.currentTime); }}
+            ref={videoRef}
+            className={selected < 0 ? "test-stream-video-hidden" : "test-stream-video"}
+            playsInline
+            autoPlay={!applePlayback}
+            controls={applePlayback && nativePlayer}
+            preload="metadata"
+            onError={onVideoError}
+            aria-label="Movie playback"
+            onClick={() => {
+              if (selected >= 0 && !nativePlayer) {
+                togglePlayback();
+                revealControls();
+              }
+            }}
+            onPlay={() => setPlaying(true)}
+            onPause={() => setPlaying(false)}
+            onTimeUpdate={event => {
+              if (!seekGestureRef.current) {
+                setCurrentTime(event.currentTarget.currentTime);
+              }
+            }}
             onProgress={syncBuffered}
             onEnded={() => playbackGate.end()}
-            onDurationChange={event => setDuration(Number.isFinite(event.currentTarget.duration) ? event.currentTarget.duration : 0)}
-            onVolumeChange={event => { setVolume(event.currentTarget.volume); setMuted(event.currentTarget.muted); }}
+            onDurationChange={event =>
+              setDuration(
+                Number.isFinite(event.currentTarget.duration)
+                  ? event.currentTarget.duration
+                  : 0
+              )
+            }
+            onVolumeChange={event => {
+              setVolume(event.currentTarget.volume);
+              setMuted(event.currentTarget.muted);
+            }}
           />
+
           {selected >= 0 && !nativePlayer && (
             <>
               <div className={`ym-player-ui ${(controlsVisible || !playing || menu) ? "is-visible" : ""}`}>
                 <div className="ym-player-gradient" aria-hidden="true" />
+
                 <div className="ym-player-top">
                   <div className="ym-player-brand">YM<span>CINEMA</span></div>
-                  <div className="ym-player-now"><strong>{options[selected]?.label || "Your movie"}</strong></div>
+                  <div className="ym-player-now">
+                    <strong>{options[selected]?.label || "Your movie"}</strong>
+                  </div>
                 </div>
+
                 <div className="ym-player-center" aria-label="Playback">
-                  <button type="button" className="ym-player-center-action" onClick={() => skipBy(-10)} aria-label="Rewind 10 seconds" title="Rewind 10 seconds (←)">
+                  <button
+                    type="button"
+                    className="ym-player-center-action"
+                    onClick={() => skipBy(-10)}
+                    aria-label="Rewind 10 seconds"
+                    title="Rewind 10 seconds (←)"
+                  >
                     <PlayerIcon name="back" size={43} /><span>10</span>
                   </button>
-                  <button type="button" className="ym-player-center-action ym-player-center-play" onClick={() => { togglePlayback(); revealControls(); }} aria-label={playing ? "Pause" : "Play"} title="Play / Pause (Space)">
+
+                  <button
+                    type="button"
+                    className="ym-player-center-action ym-player-center-play"
+                    onClick={() => {
+                      togglePlayback();
+                      revealControls();
+                    }}
+                    aria-label={playing ? "Pause" : "Play"}
+                    title="Play / Pause (Space)"
+                  >
                     <PlayerIcon name={playing ? "pause" : "play"} size={40} />
                   </button>
-                  <button type="button" className="ym-player-center-action" onClick={() => skipBy(10)} aria-label="Forward 10 seconds" title="Forward 10 seconds (→)">
+
+                  <button
+                    type="button"
+                    className="ym-player-center-action"
+                    onClick={() => skipBy(10)}
+                    aria-label="Forward 10 seconds"
+                    title="Forward 10 seconds (→)"
+                  >
                     <PlayerIcon name="forward" size={43} /><span>10</span>
                   </button>
                 </div>
+
                 <div className="ym-player-bottom">
                   <div className="ym-player-timeline">
                     <div
@@ -730,121 +1197,375 @@ export default function TestStreamPlayer({ id, type = "movie", seasons = [], sou
                       }}
                     >
                       <span className="ym-player-progress-rail" aria-hidden="true" />
+
                       <input
-                        className="ym-player-progress" type="range" aria-label="Seek video"
+                        className="ym-player-progress"
+                        type="range"
+                        aria-label="Seek video"
                         aria-valuetext={`${clock(seekPreview ?? currentTime)} of ${clock(duration)}`}
-                        min="0" max={duration || 1} step="0.1"
+                        min="0"
+                        max={duration || 1}
+                        step="0.1"
                         value={Math.min(Math.max(seekPreview ?? currentTime, 0), duration || 1)}
                         onPointerDown={progressPointerDown}
                         onPointerUp={progressPointerUp}
-                        onPointerCancel={() => { seekGestureRef.current = false; setSeekPreview(null); }}
+                        onPointerCancel={() => {
+                          seekGestureRef.current = false;
+                          setSeekPreview(null);
+                        }}
                         onChange={progressChange}
                         disabled={!duration}
                       />
                     </div>
-                    <div className="ym-player-times"><span>{clock(seekPreview ?? currentTime)}</span><span>{clock(duration)}</span></div>
+
+                    <div className="ym-player-times">
+                      <span>{clock(seekPreview ?? currentTime)}</span>
+                      <span>{clock(duration)}</span>
+                    </div>
                   </div>
+
                   <div className="ym-player-toolbar" aria-label="Video controls">
                     <div className="ym-player-toolbar-left">
-                      <button type="button" className="ym-player-tool ym-player-main-tool" onClick={() => { togglePlayback(); revealControls(); }} aria-label={playing ? "Pause" : "Play"} title="Play / Pause (Space)"><PlayerIcon name={playing ? "pause" : "play"} size={25}/></button>
-                      <button type="button" className="ym-player-tool ym-player-skip-tool" onClick={() => skipBy(-10)} aria-label="Rewind 10 seconds" title="Rewind 10 seconds (←)"><PlayerIcon name="back" size={24}/><small>10</small></button>
-                      <button type="button" className="ym-player-tool ym-player-skip-tool" onClick={() => skipBy(10)} aria-label="Forward 10 seconds" title="Forward 10 seconds (→)"><PlayerIcon name="forward" size={24}/><small>10</small></button>
-                      <button type="button" className="ym-player-tool" onClick={toggleMute} aria-label={muted ? "Unmute" : "Mute"} title="Mute / Unmute (M)"><PlayerIcon name={muted || !volume ? "mute" : "volume"} size={22}/></button>
-                      <input className="ym-player-volume" type="range" aria-label="Volume" min="0" max="1" step="0.05" value={muted ? 0 : volume} onChange={event => { changeVolume(event.target.value); revealControls(); }} />
-                      <span className="ym-player-toolbar-time">{options[selected]?.label || "Now playing"}</span>
+                      <button
+                        type="button"
+                        className="ym-player-tool ym-player-main-tool"
+                        onClick={() => {
+                          togglePlayback();
+                          revealControls();
+                        }}
+                        aria-label={playing ? "Pause" : "Play"}
+                        title="Play / Pause (Space)"
+                      >
+                        <PlayerIcon name={playing ? "pause" : "play"} size={25}/>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="ym-player-tool ym-player-skip-tool"
+                        onClick={() => skipBy(-10)}
+                        aria-label="Rewind 10 seconds"
+                        title="Rewind 10 seconds (←)"
+                      >
+                        <PlayerIcon name="back" size={24}/><small>10</small>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="ym-player-tool ym-player-skip-tool"
+                        onClick={() => skipBy(10)}
+                        aria-label="Forward 10 seconds"
+                        title="Forward 10 seconds (→)"
+                      >
+                        <PlayerIcon name="forward" size={24}/><small>10</small>
+                      </button>
+
+                      <button
+                        type="button"
+                        className="ym-player-tool"
+                        onClick={toggleMute}
+                        aria-label={muted ? "Unmute" : "Mute"}
+                        title="Mute / Unmute (M)"
+                      >
+                        <PlayerIcon name={muted || !volume ? "mute" : "volume"} size={22}/>
+                      </button>
+
+                      <input
+                        className="ym-player-volume"
+                        type="range"
+                        aria-label="Volume"
+                        min="0"
+                        max="1"
+                        step="0.05"
+                        value={muted ? 0 : volume}
+                        onChange={event => {
+                          changeVolume(event.target.value);
+                          revealControls();
+                        }}
+                      />
+
+                      <span className="ym-player-toolbar-time">
+                        {options[selected]?.label || "Now playing"}
+                      </span>
                     </div>
+
                     <div className="ym-player-toolbar-right">
-                      <button type="button" className={`ym-player-tool ym-player-captions ${menu ? "is-active" : ""}`} onClick={() => { setMenu(menu ? null : "root"); setControlsVisible(true); }} aria-label="Audio and subtitles" aria-expanded={Boolean(menu)} title="Audio and subtitles">
+                      <button
+                        type="button"
+                        className={`ym-player-tool ym-player-captions ${menu ? "is-active" : ""}`}
+                        onClick={() => {
+                          setMenu(menu ? null : "root");
+                          setControlsVisible(true);
+                        }}
+                        aria-label="Audio and subtitles"
+                        aria-expanded={Boolean(menu)}
+                        title="Audio and subtitles"
+                      >
                         <PlayerIcon name="captions" size={23}/><span>Audio &amp; Subtitles</span>
                       </button>
-                      <button type="button" className="ym-player-tool" onClick={() => { toggleFullscreen(); revealControls(); }} aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"} title="Fullscreen (F)"><PlayerIcon name={fullscreen ? "shrink" : "expand"} size={21}/></button>
+
+                      <button
+                        type="button"
+                        className="ym-player-tool"
+                        onClick={() => {
+                          toggleFullscreen();
+                          revealControls();
+                        }}
+                        aria-label={fullscreen ? "Exit fullscreen" : "Fullscreen"}
+                        title="Fullscreen (F)"
+                      >
+                        <PlayerIcon name={fullscreen ? "shrink" : "expand"} size={21}/>
+                      </button>
                     </div>
                   </div>
                 </div>
+
                 {menu && (
                   <div className="ym-player-settings" role="group" aria-label="Player settings">
                     <div className="ym-player-menu-title">
-                      {menu !== "root" && <button type="button" onClick={() => setMenu("root")} aria-label="Back to player settings"><PlayerIcon name="chevronLeft" size={19}/></button>}
-                      <strong>{menu === "root" ? "Audio & Subtitles" : menu === "audio" ? "Audio" : "Subtitles"}</strong>
-                      <button type="button" onClick={() => setMenu(null)} aria-label="Close settings"><PlayerIcon name="close" size={19}/></button>
+                      {menu !== "root" && (
+                        <button
+                          type="button"
+                          onClick={() => setMenu("root")}
+                          aria-label="Back to player settings"
+                        >
+                          <PlayerIcon name="chevronLeft" size={19}/>
+                        </button>
+                      )}
+
+                      <strong>
+                        {menu === "root" ? "Audio & Subtitles" : menu === "audio" ? "Audio" : "Subtitles"}
+                      </strong>
+
+                      <button
+                        type="button"
+                        onClick={() => setMenu(null)}
+                        aria-label="Close settings"
+                      >
+                        <PlayerIcon name="close" size={19}/>
+                      </button>
                     </div>
+
                     {menu === "root" && (
                       <>
                         <button className="ym-player-menu-item" type="button" onClick={() => setMenu("audio")}>
-                          <span>Audio <small>{audioTracks.find(track => track.key === audioChoice)?.label || "Default"}</small></span><PlayerIcon name="arrow" size={18}/>
+                          <span>
+                            Audio <small>{audioTracks.find(track => track.key === audioChoice)?.label || "Default"}</small>
+                          </span>
+                          <PlayerIcon name="arrow" size={18}/>
                         </button>
+
                         <button className="ym-player-menu-item" type="button" onClick={() => setMenu("subtitles")}>
-                          <span>Subtitles <small>{subtitleChoice === "off" ? "Off" : subtitleTracks.find(track => track.key === subtitleChoice)?.label || externalSubtitles.find(track => `external:${track.index}` === subtitleChoice)?.label || "On"}</small></span><PlayerIcon name="arrow" size={18}/>
+                          <span>
+                            Subtitles <small>{subtitleChoice === "off" ? "Off" : subtitleTracks.find(track => track.key === subtitleChoice)?.label || externalSubtitles.find(track => `external:${track.index}` === subtitleChoice)?.label || "On"}</small>
+                          </span>
+                          <PlayerIcon name="arrow" size={18}/>
                         </button>
                       </>
                     )}
+
                     {menu === "audio" && (
                       <>
-                        {!audioTracks.length && <button className="ym-player-menu-item is-active" type="button" onClick={() => chooseAudio("default")}><span>Track 1 (Default)</span><PlayerIcon name="check" size={18}/></button>}
+                        {!audioTracks.length && (
+                          <button
+                            className="ym-player-menu-item is-active"
+                            type="button"
+                            onClick={() => chooseAudio("default")}
+                          >
+                            <span>Track 1 (Default)</span>
+                            <PlayerIcon name="check" size={18}/>
+                          </button>
+                        )}
+
                         {audioTracks.map(track => (
-                          <button className={`ym-player-menu-item ${audioChoice === track.key ? "is-active" : ""}`} type="button" key={track.key} onClick={() => chooseAudio(track.key)}><span>{track.label}</span>{audioChoice === track.key && <PlayerIcon name="check" size={18}/>}</button>
+                          <button
+                            className={`ym-player-menu-item ${audioChoice === track.key ? "is-active" : ""}`}
+                            type="button"
+                            key={track.key}
+                            onClick={() => chooseAudio(track.key)}
+                          >
+                            <span>{track.label}</span>
+                            {audioChoice === track.key && <PlayerIcon name="check" size={18}/>}
+                          </button>
                         ))}
                       </>
                     )}
+
                     {menu === "subtitles" && (
                       <>
-                        <button className={`ym-player-menu-item ${subtitleChoice === "off" ? "is-active" : ""}`} type="button" onClick={() => chooseSubtitle("off")}><span>Off</span>{subtitleChoice === "off" && <PlayerIcon name="check" size={18}/>}</button>
+                        <button
+                          className={`ym-player-menu-item ${subtitleChoice === "off" ? "is-active" : ""}`}
+                          type="button"
+                          onClick={() => chooseSubtitle("off")}
+                        >
+                          <span>Off</span>
+                          {subtitleChoice === "off" && <PlayerIcon name="check" size={18}/>}
+                        </button>
+
                         {subtitleTracks.map(track => (
-                          <button className={`ym-player-menu-item ${subtitleChoice === track.key ? "is-active" : ""}`} type="button" key={track.key} onClick={() => chooseSubtitle(track.key)}><span>{track.label}</span>{subtitleChoice === track.key && <PlayerIcon name="check" size={18}/>}</button>
+                          <button
+                            className={`ym-player-menu-item ${subtitleChoice === track.key ? "is-active" : ""}`}
+                            type="button"
+                            key={track.key}
+                            onClick={() => chooseSubtitle(track.key)}
+                          >
+                            <span>{track.label}</span>
+                            {subtitleChoice === track.key && <PlayerIcon name="check" size={18}/>}
+                          </button>
                         ))}
-                        {externalSubtitles.length > 0 && <div className="ym-player-menu-heading">Additional subtitles</div>}
+
+                        {externalSubtitles.length > 0 && (
+                          <div className="ym-player-menu-heading">Additional subtitles</div>
+                        )}
+
                         {externalSubtitles.map(track => (
-                          <button className={`ym-player-menu-item ${subtitleChoice === `external:${track.index}` ? "is-active" : ""}`} type="button" key={track.index} onClick={() => chooseSubtitle(`external:${track.index}`)}><span>{track.label}</span>{subtitleChoice === `external:${track.index}` && <PlayerIcon name="check" size={18}/>}</button>
+                          <button
+                            className={`ym-player-menu-item ${subtitleChoice === `external:${track.index}` ? "is-active" : ""}`}
+                            type="button"
+                            key={track.index}
+                            onClick={() => chooseSubtitle(`external:${track.index}`)}
+                          >
+                            <span>{track.label}</span>
+                            {subtitleChoice === `external:${track.index}` && <PlayerIcon name="check" size={18}/>}
+                          </button>
                         ))}
-                        {!subtitleTracks.length && !externalSubtitles.length && <p className="ym-player-menu-note">{loadingSubtitles ? "Looking for subtitles…" : "No selectable subtitles found for this title."}</p>}
+
+                        {!subtitleTracks.length && !externalSubtitles.length && (
+                          <p className="ym-player-menu-note">
+                            {loadingSubtitles ? "Looking for subtitles…" : "No selectable subtitles found for this title."}
+                          </p>
+                        )}
                       </>
                     )}
                   </div>
                 )}
               </div>
-              {skipToast && <div className="ym-player-skip-toast" aria-live="polite">{skipToast}</div>}
+
+              {skipToast && (
+                <div className="ym-player-skip-toast" aria-live="polite">{skipToast}</div>
+              )}
             </>
           )}
         </div>
+
         {applePlayback && selected >= 0 && (
-          <div className="test-stream-help" style={{display:"flex", alignItems:"center", justifyContent:"space-between", flexWrap:"wrap", gap:10}}>
-            <span>Apple playback · HLS/MP4 sources recommended. Some MKV or unrecognized sources require conversion by the provider.</span>
-            <button type="button" onClick={() => setNativePlayer(value => !value)}
-              style={{color:"#fff", border:"1px solid #ffffff55", borderRadius:9, background:"#28212b", padding:"9px 12px", cursor:"pointer", fontWeight:700}}>
+          <div
+            className="test-stream-help"
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: 10
+            }}
+          >
+            <span>
+              Apple playback · HLS/MP4 sources recommended. Some MKV or unrecognized sources require conversion by the provider.
+            </span>
+
+            <button
+              type="button"
+              onClick={() => setNativePlayer(value => !value)}
+              style={{
+                color: "#fff",
+                border: "1px solid #ffffff55",
+                borderRadius: 9,
+                background: "#28212b",
+                padding: "9px 12px",
+                cursor: "pointer",
+                fontWeight: 700
+              }}
+            >
               {nativePlayer ? "YMCINEMA controls" : "Try Apple video controls"}
             </button>
           </div>
         )}
+
         {subtitleError && <p className="test-stream-alert" role="alert">{subtitleError}</p>}
         {error && <p className="test-stream-alert" role="alert">{error}</p>}
         {message && !error && <p className="test-stream-help">{message}</p>}
       </div>
+
       <aside className="test-stream-aside">
-        <div className="test-stream-sources-heading"><small>YMCINEMA</small><h2>Available streams</h2><p>Select a Watch option.</p></div>
+        <div className="test-stream-sources-heading">
+          <small>YMCINEMA</small>
+          <h2>Available streams</h2>
+          <p>Select a Watch option.</p>
+        </div>
+
         {type === "tv" && seasons.length > 0 && (
           <div className="more-streams-episode-picker" aria-label="Select season and episode">
-            <label>Season
-              <select value={season} onChange={event => { setSeason(Number(event.target.value)); setEpisode(1); }}>
-                {seasons.map(item => <option key={item.number} value={item.number}>{item.name}</option>)}
+            <label>
+              Season
+              <select
+                value={season}
+                onChange={event => {
+                  setSeason(Number(event.target.value));
+                  setEpisode(1);
+                }}
+              >
+                {seasons.map(item => (
+                  <option key={item.number} value={item.number}>{item.name}</option>
+                ))}
               </select>
             </label>
-            <label>Episode
-              <select value={episode} onChange={event => setEpisode(Number(event.target.value))}>
-                {Array.from({ length: episodeCount }, (_, index) => <option key={index + 1} value={index + 1}>Episode {index + 1}</option>)}
+
+            <label>
+              Episode
+              <select
+                value={episode}
+                onChange={event => setEpisode(Number(event.target.value))}
+              >
+                {Array.from({ length: episodeCount }, (_, index) => (
+                  <option key={index + 1} value={index + 1}>Episode {index + 1}</option>
+                ))}
               </select>
             </label>
           </div>
         )}
-        {type === "tv" && seasons.length === 0 && <p className="test-stream-help">Episodes are not available for this series.</p>}
+
+        {type === "tv" && seasons.length === 0 && (
+          <p className="test-stream-help">Episodes are not available for this series.</p>
+        )}
+
         {loading && <p className="test-stream-help">Loading streams…</p>}
-        {!loading && !options.length && !error && <p className="test-stream-help">No streams available for this selection.</p>}
-        {applePlayback && <p className="test-stream-help">On iPhone, iPad, or Safari, try HLS or MP4 first. MKV may require a compatible version from the source provider.</p>}
+
+        {!loading && !options.length && !error && (
+          <p className="test-stream-help">No streams available for this selection.</p>
+        )}
+
+        {applePlayback && (
+          <p className="test-stream-help">
+            On iPhone, iPad, or Safari, try HLS or MP4 first. MKV may require a compatible version from the source provider.
+          </p>
+        )}
+
         <div className="test-stream-source-list">
-          {options.map((item, i) => <button type="button" key={`${i}-${item.url}`} onClick={() => chooseWatch(i)} className={`test-stream-source ${selected === i ? "is-selected" : ""}`} aria-pressed={selected === i}>
-            <span className="test-stream-source-play">▶</span>
-            <span><strong>{item.label}</strong><small>{item.quality} · {item.format}{applePlayback && (item.format === "HLS" || item.format === "MP4") ? " · Apple-friendly format" : ""}{applePlayback && item.format === "MKV" ? " · Unsupported on iPhone" : ""}</small></span>
-            <span className="test-stream-source-arrow">›</span>
-          </button>)}
+          {options.map((item, i) => (
+            <button
+              type="button"
+              key={`${i}-${item.url}`}
+              onClick={() => chooseWatch(i)}
+              className={`test-stream-source ${selected === i ? "is-selected" : ""}`}
+              aria-pressed={selected === i}
+            >
+              <span className="test-stream-source-play">▶</span>
+
+              <span>
+                <strong>{item.label}</strong>
+                <small>
+                  {item.quality} · {item.format}
+                  {applePlayback && (item.format === "HLS" || item.format === "MP4")
+                    ? " · Apple-friendly format"
+                    : ""}
+                  {applePlayback && item.format === "MKV"
+                    ? " · Unsupported on iPhone"
+                    : ""}
+                </small>
+              </span>
+
+              <span className="test-stream-source-arrow">›</span>
+            </button>
+          ))}
         </div>
       </aside>
     </section>
