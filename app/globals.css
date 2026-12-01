@@ -1666,3 +1666,75 @@ body:has(.ym-private-welcome) .ymc-footer { display:none; }
   .d-body{padding:0 14px!important}
   .d-infobar-shell{width:calc(100% - 28px)!important;margin-left:14px!important;margin-right:14px!important}
 }
+
+
+/* YMCINEMA performance tune — keep the same card design, reduce hover work.
+   This final override replaces pointer-reactive 3D tilt and costly hover filters
+   with a lighter composited lift, modest image zoom, and static glass lighting. */
+.spotlight-shell {
+  perspective: none !important;
+  --spot-x: 50% !important;
+  --spot-y: 42% !important;
+}
+.spotlight-shell > .premium-card,
+.spotlight-shell:hover > .premium-card,
+.spotlight-shell:focus-within > .premium-card {
+  transform: translate3d(0, 0, 0) !important;
+  transform-style: flat !important;
+  transition: transform .24s ease !important;
+  backface-visibility: hidden;
+}
+.spotlight-shell:hover > .premium-card,
+.spotlight-shell:focus-within > .premium-card {
+  transform: translate3d(0, -5px, 0) scale(1.012) !important;
+}
+.spotlight-shell .thumb {
+  box-shadow: 0 10px 28px rgba(0,0,0,.30) !important;
+  transition: box-shadow .24s ease !important;
+}
+.spotlight-shell:hover .thumb,
+.spotlight-shell:focus-within .thumb {
+  box-shadow: 0 16px 36px rgba(0,0,0,.38), 0 0 0 1px rgba(255,255,255,.20) !important;
+}
+.spotlight-shell .thumb img {
+  filter: none !important;
+  transform: translateZ(0) scale(1) !important;
+  transition: transform .28s ease !important;
+}
+.spotlight-shell:hover .thumb img,
+.spotlight-shell:focus-within .thumb img {
+  filter: none !important;
+  transform: translateZ(0) scale(1.055) !important;
+}
+.spotlight-shell .thumb::before {
+  background: linear-gradient(180deg, rgba(255,255,255,.08), transparent 38%, rgba(0,0,0,.24)) !important;
+  transition: opacity .22s ease !important;
+}
+.spotlight-shell .thumb::after {
+  background: radial-gradient(ellipse at 50% 42%, rgba(255,255,255,.11), transparent 70%) !important;
+  transition: opacity .22s ease !important;
+}
+.spotlight-shell:hover .wt,
+.spotlight-shell:focus-within .wt {
+  text-shadow: none !important;
+}
+@media (hover: none) {
+  .spotlight-shell > .premium-card,
+  .spotlight-shell:hover > .premium-card,
+  .spotlight-shell:focus-within > .premium-card {
+    transform: none !important;
+  }
+  .spotlight-shell .thumb img,
+  .spotlight-shell:hover .thumb img {
+    transform: none !important;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spotlight-shell > .premium-card,
+  .spotlight-shell:hover > .premium-card,
+  .spotlight-shell .thumb,
+  .spotlight-shell .thumb img {
+    transition: none !important;
+    transform: none !important;
+  }
+}
