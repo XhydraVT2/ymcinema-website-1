@@ -23,17 +23,19 @@ const json = (data, status = 200) =>
   NextResponse.json(data, { status, headers: HEADERS });
 
 // --------------------------------------------------
-// EXISTING MANIFESTS: PENGUPLAY + DESIFLIX
+// APPLE MANIFESTS: APPLE PENGUPLAY + DESIFLIX
 // --------------------------------------------------
 
 function configuredManifests() {
   const candidates = [
     {
-      value: process.env.STREMIO_APPLE_MANIFEST,
+      value: process.env.APPLE_MANIFEST,
       provider: "PenguPlay",
     },
     {
-      value: process.env.STREMIO_EXTRA_MANIFEST,
+      value:
+        process.env.STREMIO_EXTRA_MANIFEST ||
+        "https://manifest.desitvhub.eu.org/manifest.json",
       provider: "DesiFlix",
     },
   ];
@@ -308,7 +310,6 @@ async function netmirrorJson(url) {
 
     const parsed = JSON.parse(body);
 
-    // Expanded diagnostics: reveals why NetMirror reports no source.
     console.log("[NetMirror] Response diagnostic:", {
       endpoint,
       keys: isObject(parsed) ? Object.keys(parsed) : [],
