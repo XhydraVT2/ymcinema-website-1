@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import MoviePlayer from "./MoviePlayer";
 import { useYmPlaybackGate } from "../lib/ym-auth/useYmPlaybackGate";
 
-const names = Array.from({ length: 8 }, (_, i) => `Watch ${i + 1}`);
+const names = Array.from({ length: 7 }, (_, i) => `Watch ${i + 1}`);
 
 export default function WatchExperience({
   movieId,
@@ -102,13 +102,6 @@ export default function WatchExperience({
       movie: id => `https://embed.vidrift.net/embed/movie/${id}?autoplay=true`,
       tv: (id, s, e) => `https://embed.vidrift.net/embed/tv/${id}/${s}/${e}?autoplay=true`,
       sandbox: false
-    },
-
-    // Watch 8 — Rivestream
-    {
-      movie: id => `https://rivestream.ru/watch?type=movie&id=${id}&autoplay=true`,
-      tv: (id, s, e) => `https://rivestream.ru/watch?type=tv&id=${id}&season=${s}&episode=${e}&autoplay=true`,
-      sandbox: true
     }
   ];
 
