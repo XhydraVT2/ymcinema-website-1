@@ -51,7 +51,6 @@ function usesApplePlayback() {
   return ios || macSafari;
 }
 
-// Accept the common response structures used by stream APIs.
 function extractStreams(data) {
   if (Array.isArray(data)) return data;
 
@@ -210,7 +209,6 @@ export default function TestStreamPlayer({
     episode: String(episode),
   }).toString();
 
-  // Load sources from the configured stream API.
   useEffect(() => {
     const controller = new AbortController();
 
@@ -265,6 +263,11 @@ export default function TestStreamPlayer({
         const streams = extractStreams(data);
 
         if (!streams.length) {
+          // Apple Streams gets a normal empty state, not an API error.
+          if (sourceEndpoint === "/api/apple-streams") {
+            return [];
+          }
+
           const responseFields =
             data && typeof data === "object"
               ? Object.keys(data).join(", ")
@@ -298,7 +301,7 @@ export default function TestStreamPlayer({
 
         setOptions(unique);
 
-        if (!unique.length) {
+        if (!unique.length && streams.length > 0) {
           setMessage(
             "The API returned stream entries, but none contained a usable URL."
           );
@@ -322,7 +325,6 @@ export default function TestStreamPlayer({
     return () => controller.abort();
   }, [id, type, season, episode, sourceEndpoint]);
 
-  // Load additional subtitles.
   useEffect(() => {
     if (selected < 0) {
       setExternalSubtitles([]);
@@ -360,7 +362,6 @@ export default function TestStreamPlayer({
     return () => controller.abort();
   }, [selected, subtitleQuery]);
 
-  // Position browser-rendered subtitles above the player controls.
   useEffect(() => {
     const video = videoRef.current;
     const tracks = video?.textTracks;
@@ -453,7 +454,6 @@ export default function TestStreamPlayer({
       document.removeEventListener("fullscreenchange", onFullScreen);
   }, []);
 
-  // Existing video playback engine.
   useEffect(() => {
     let cancelled = false;
 
