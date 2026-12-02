@@ -29,7 +29,7 @@ const json = (data, status = 200) =>
 function configuredManifests() {
   const candidates = [
     {
-      value: process.env.APPLE_MANIFEST,
+      value: process.env.STREMIO_APPLE_MANIFEST,
       provider: "PenguPlay",
     },
     {
