@@ -308,10 +308,17 @@ async function netmirrorJson(url) {
 
     const parsed = JSON.parse(body);
 
+    // Expanded diagnostics: reveals why NetMirror reports no source.
     console.log("[NetMirror] Response diagnostic:", {
       endpoint,
       keys: isObject(parsed) ? Object.keys(parsed) : [],
       ok: parsed?.ok,
+      noSource: parsed?.noSource,
+      error: parsed?.error,
+      title: parsed?.title,
+      year: parsed?.year,
+      type: parsed?.type,
+      mode: parsed?.mode,
       streamsCount: Array.isArray(parsed?.streams)
         ? parsed.streams.length
         : null,
@@ -706,7 +713,6 @@ export async function GET(request) {
 
   const addonType = type === "tv" ? "series" : "movie";
 
-  // Existing PenguPlay and DesiFlix manifest requests.
   const manifestRequests = ids.flatMap((videoId) =>
     manifests.map(({ url, provider }) =>
       requestStreams(
@@ -718,7 +724,6 @@ export async function GET(request) {
     )
   );
 
-  // NetMirror uses the numeric TMDB ID, not IMDb ID.
   const [manifestGroups, netmirrorStreams] = await Promise.all([
     Promise.all(manifestRequests),
     requestNetmirror(
