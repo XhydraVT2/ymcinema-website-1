@@ -20,7 +20,7 @@ export default function YmAccountCard({email,membership,userId}) {
     <div className="ym-account-values"><div><span>Access status</span><b>{membership?.status || 'Pending administrator approval'}</b></div>
     <div><span>Signed-in device allowance</span><b>{membership?.max_devices ?? 'Not assigned'}</b></div>
     {membership?.role === 'admin' && <div><span>Concurrent stream allowance</span><b>{membership?.max_streams ?? 'Not assigned'}</b></div>}</div>
-    <p className="ym-auth-caption">Manage your registered browsers below. Only your administrator can change account allowances.</p>
+    <p className="ym-auth-caption">Manage your registered browsers below. {membership?.role === 'admin' ? 'You can adjust your own device and stream allowances in the Admin Dashboard.' : 'Your administrator manages your account allowances.'}</p>
     {membership?.role === 'admin' && <Link href="/admin" className="ym-auth-primary ym-auth-inline">Open Admin Dashboard</Link>}
     <button className="ym-auth-text-button" disabled={leaving} onClick={signOut}>{leaving?'Signing out…':'Sign out'}</button>{error&&<p className="ym-auth-note" role="alert">{error}</p>}
     <Link href="/" className="ym-auth-home">Enter YMCINEMA</Link>

@@ -7,6 +7,7 @@ export default function YmAdminDashboard() {
   const [devices, setDevices] = useState(2);
   const [streams, setStreams] = useState(2);
   const [members, setMembers] = useState([]);
+  const [adminUserId, setAdminUserId] = useState(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(true);
@@ -19,7 +20,7 @@ export default function YmAdminDashboard() {
     try {
       const r = await fetch('/api/ym-admin/members', { cache: 'no-store' });
       const j = await r.json();
-      if (r.ok) setMembers(j.members || []);
+      if (r.ok) { setMembers(j.members || []); setAdminUserId(j.admin_user_id || null); }
       else setMessage(j.error || 'Could not load users');
     } catch {
       setMessage('Network error loading users');
@@ -57,7 +58,7 @@ export default function YmAdminDashboard() {
       });
       const j = await r.json();
       const extra = Number(j.released_devices || 0);
-      setMessage(r.ok ? `Account updated.${extra ? ` ${extra} extra browser${extra === 1 ? '' : 's'} signed out automatically.` : ''}`
+      setMessage(r.ok ? `${m.role === 'admin' ? 'Administrator limits updated.' : 'Account updated.'}${extra ? ` ${extra} extra browser${extra === 1 ? '' : 's'} signed out automatically.` : ''}`
         : 'Update failed: ' + (j.error || 'Unknown error'));
       if (r.ok) {
         await load();
@@ -174,15 +175,15 @@ export default function YmAdminDashboard() {
         <table className="ym-admin-table">
           <thead><tr><th>Member</th><th>Role</th><th>Devices</th><th>Streams</th><th>Status</th><th>Action</th></tr></thead>
           <tbody>{members.map(m => <tr key={m.user_id}>
-            <td>{m.email}</td><td>{m.role}</td>
-            <td>{m.role === 'admin' ? m.max_devices : <input aria-label="Device limit" type="number" min="1" max="20" value={m.max_devices} onChange={e => edit(m.user_id, 'max_devices', e.target.value)} />}</td>
-            <td>{m.role === 'admin' ? m.max_streams : <input aria-label="Stream limit" type="number" min="1" max="20" value={m.max_streams} onChange={e => edit(m.user_id, 'max_streams', e.target.value)} />}</td>
-            <td>{m.role === 'admin' ? m.status : <select aria-label="Account status" value={m.status} onChange={e => edit(m.user_id, 'status', e.target.value)}>
+            <td>{m.email}{m.role === 'admin' && m.user_id === adminUserId ? ' (You)' : ''}</td><td>{m.role}</td>
+            <td>{m.role === 'admin' && m.user_id !== adminUserId ? m.max_devices : <input aria-label={`Device limit for ${m.email}`} type="number" min="1" max="20" value={m.max_devices} onChange={e => edit(m.user_id, 'max_devices', e.target.value)} />}</td>
+            <td>{m.role === 'admin' && m.user_id !== adminUserId ? m.max_streams : <input aria-label={`Stream limit for ${m.email}`} type="number" min="1" max="20" value={m.max_streams} onChange={e => edit(m.user_id, 'max_streams', e.target.value)} />}</td>
+            <td>{m.role === 'admin' ? m.status : <select aria-label={`Account status for ${m.email}`} value={m.status} onChange={e => edit(m.user_id, 'status', e.target.value)}>
               <option value="active">Active</option><option value="suspended">Suspended</option>
             </select>}</td>
-            <td>{m.role === 'admin' ? 'Protected' : <>
-              <button disabled={busy} className="ym-admin-save" onClick={() => update(m)}>Save</button>{' '}
-              <button disabled={busy} className="ym-admin-save" onClick={() => viewDevices(m)}>Devices</button>
+            <td>{m.role === 'admin' && m.user_id !== adminUserId ? 'Protected' : <>
+              <button disabled={busy} className="ym-admin-save" onClick={() => update(m)}>Save</button>
+              {m.role !== 'admin' && <> <button disabled={busy} className="ym-admin-save" onClick={() => viewDevices(m)}>Devices</button></>}
             </>}</td>
           </tr>)}</tbody>
         </table>
