@@ -39,7 +39,10 @@ function configuredManifests() {
   ];
 
   return candidates.flatMap(({ value, provider }) => {
-    if (!value) return [];
+    if (!value) {
+      console.error("[Apple Streams] Missing manifest:", provider);
+      return [];
+    }
 
     try {
       const url = new URL(value.trim());
@@ -57,19 +60,13 @@ function configuredManifests() {
         url.password ||
         !url.pathname.endsWith("/manifest.json")
       ) {
-        console.error(
-          "[Apple Streams] Invalid manifest:",
-          provider
-        );
+        console.error("[Apple Streams] Invalid manifest:", provider);
         return [];
       }
 
       return [{ url, provider }];
     } catch {
-      console.error(
-        "[Apple Streams] Could not parse manifest:",
-        provider
-      );
+      console.error("[Apple Streams] Could not parse manifest:", provider);
       return [];
     }
   });
@@ -179,18 +176,19 @@ async function requestStreams(manifest, provider, mediaType, mediaId) {
     });
 
     if (!resp.ok) {
-      console.error(
-        "[Apple Streams]",
+      console.error("[Apple Streams] Provider HTTP error:", {
         provider,
-        "HTTP error:",
-        resp.status
-      );
+        status: resp.status,
+      });
       return [];
     }
 
     const raw = await resp.text();
 
-    if (raw.length > 1_000_000) return [];
+    if (raw.length > 1_000_000) {
+      console.error("[Apple Streams] Provider response too large:", provider);
+      return [];
+    }
 
     const payload = JSON.parse(raw);
 
@@ -198,16 +196,23 @@ async function requestStreams(manifest, provider, mediaType, mediaId) {
       ? payload.streams.slice(0, 80)
       : [];
 
-    return received
+    const usable = received
       .map((s) => usableStream(s, provider))
       .filter(Boolean);
-  } catch (error) {
-    console.error(
-      "[Apple Streams] Request failed:",
+
+    console.log("[Apple Streams] Provider diagnostic:", {
       provider,
-      error?.name,
-      error?.message
-    );
+      received: received.length,
+      usable: usable.length,
+    });
+
+    return usable;
+  } catch (error) {
+    console.error("[Apple Streams] Request failed:", {
+      provider,
+      name: error?.name,
+      message: error?.message,
+    });
 
     return [];
   }
@@ -252,7 +257,13 @@ const list = (value) =>
 const isObject = (value) =>
   value && typeof value === "object" && !Array.isArray(value);
 
+// --------------------------------------------------
+// NETMIRROR REQUEST + RESPONSE DIAGNOSTICS
+// --------------------------------------------------
+
 async function netmirrorJson(url) {
+  const endpoint = new URL(url).pathname;
+
   try {
     const response = await fetch(url, {
       method: "GET",
@@ -261,25 +272,65 @@ async function netmirrorJson(url) {
       signal: AbortSignal.timeout(12000),
     });
 
-    if (!response.ok) return null;
+    console.log("[NetMirror] HTTP diagnostic:", {
+      endpoint,
+      status: response.status,
+      ok: response.ok,
+      contentType: response.headers.get("content-type"),
+    });
 
-    const body = (await response.text()).trim();
+    if (!response.ok) {
+      const errorBody = (await response.text()).slice(0, 300);
 
-    if (
-      !body ||
-      body.length > 1_000_000 ||
-      body.startsWith("<")
-    ) {
+      console.error("[NetMirror] HTTP response:", {
+        endpoint,
+        bodyPreview: errorBody.replace(
+          /https?:\/\/\S+/g,
+          "[URL hidden]"
+        ),
+      });
+
       return null;
     }
 
-    return JSON.parse(body);
+    const body = (await response.text()).trim();
+
+    if (!body || body.length > 1_000_000 || body.startsWith("<")) {
+      console.error("[NetMirror] Invalid response body:", {
+        endpoint,
+        empty: !body,
+        html: body.startsWith("<"),
+        length: body.length,
+      });
+
+      return null;
+    }
+
+    const parsed = JSON.parse(body);
+
+    console.log("[NetMirror] Response diagnostic:", {
+      endpoint,
+      keys: isObject(parsed) ? Object.keys(parsed) : [],
+      ok: parsed?.ok,
+      streamsCount: Array.isArray(parsed?.streams)
+        ? parsed.streams.length
+        : null,
+      variantsCount: Array.isArray(parsed?.variants)
+        ? parsed.variants.length
+        : null,
+      captionsCount: Array.isArray(parsed?.captions)
+        ? parsed.captions.length
+        : null,
+      hasMp4: Boolean(parsed?.mp4),
+    });
+
+    return parsed;
   } catch (error) {
-    console.error(
-      "[NetMirror] Request failed:",
-      error?.name,
-      error?.message
-    );
+    console.error("[NetMirror] Request failed:", {
+      endpoint,
+      name: error?.name,
+      message: error?.message,
+    });
 
     return null;
   }
@@ -523,6 +574,11 @@ async function requestNetmirror(tmdbId, mediaType, season, episode) {
     let variants = null;
 
     for (let attempt = 0; attempt < 3 && !embed; attempt += 1) {
+      console.log("[NetMirror] Fetch attempt:", {
+        tmdbId: contentId,
+        attempt: attempt + 1,
+      });
+
       [embed, variants] = await Promise.all([
         netmirrorJson(embedUrl),
         netmirrorJson(variantsUrl),
@@ -534,8 +590,15 @@ async function requestNetmirror(tmdbId, mediaType, season, episode) {
       return [];
     }
 
+    const dubVariants = selectDubVariants(variants);
+
+    console.log("[NetMirror] Dub variants diagnostic:", {
+      count: dubVariants.length,
+      languages: dubVariants.map((variant) => variant.language),
+    });
+
     const dubGroups = await Promise.all(
-      selectDubVariants(variants).map(async (variant) => {
+      dubVariants.map(async (variant) => {
         const dubUrl =
           `${embedUrl}&dub=${encodeURIComponent(variant.subjectId)}` +
           `&dubdp=${encodeURIComponent(variant.detailPath)}`;
@@ -569,11 +632,10 @@ async function requestNetmirror(tmdbId, mediaType, season, episode) {
       returnNetmirrorStream(stream, subtitles)
     );
   } catch (error) {
-    console.error(
-      "[NetMirror] Extraction failed:",
-      error?.name,
-      error?.message
-    );
+    console.error("[NetMirror] Extraction failed:", {
+      name: error?.name,
+      message: error?.message,
+    });
 
     return [];
   }
