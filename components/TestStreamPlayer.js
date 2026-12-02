@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useEffect, useRef, useState } from "react";
@@ -262,25 +261,13 @@ export default function TestStreamPlayer({
 
         const streams = extractStreams(data);
 
+        // Friendly empty state for ALL stream sources.
+        // Never expose API diagnostics when no streams are found.
         if (!streams.length) {
-          // Apple Streams gets a normal empty state, not an API error.
-          if (sourceEndpoint === "/api/apple-streams") {
-            return [];
-          }
-
-          const responseFields =
-            data && typeof data === "object"
-              ? Object.keys(data).join(", ")
-              : "none";
-
-          const explanation = data?.note || data?.error || "";
-
-          throw new Error(
-            `The API returned zero streams for ${type} ID ${id}. ` +
-              `Endpoint: ${requestUrl}. ` +
-              `Response fields: ${responseFields}. ` +
-              (explanation ? `API message: ${explanation}` : "")
+          console.log(
+            "[YMCINEMA Streams] No streams available for this selection."
           );
+          return [];
         }
 
         return streams;
