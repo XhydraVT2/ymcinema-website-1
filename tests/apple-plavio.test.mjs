@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { plavioManifest, plavioEndpoint, plavioHlsCandidate, resolvePlavioHls, appendPlavioHls } from "../lib/apple-plavio.mjs";
+import { plavioManifest, plavioEndpoint, plavioHlsCandidate, resolvePlavioHls, appendPlavioHls, plavioSourceName, plavioAudioLabel } from "../lib/apple-plavio.mjs";
 
 const value = "https://hd.plavio.site/u/example-private/manifest.json";
 const response = streams => ({ ok:true, text:async()=>JSON.stringify({streams}) });
@@ -44,7 +44,7 @@ test("fresh requests for IMDb and TMDB IDs; duplicates removed and legacy option
   assert.equal(result.state,"candidates");
   assert.equal(result.streams.length,2);
   const existing=[{url:"https://media.example.invalid/one.m3u8",label:"Watch 1",provider:"PenguPlay"}];
-  const merged=appendPlavioHls(existing,result,2);
+  const merged=appendPlavioHls(existing,result,2,20,false);
   assert.equal(merged.streams.length,1);
   assert.equal(merged.streams[0].label,"Watch 2 · HLS test");
   assert.equal(existing[0].label,"Watch 1");
@@ -63,4 +63,47 @@ test("distinguishes no HLS, failed lookups, partial errors and disabled config",
   const disabled=await resolvePlavioHls(ids,{value:"",fetcher:async()=>{throw Error("must not fetch");}});
   assert.equal(disabled.state,"not-configured");
   assert.equal(appendPlavioHls([{url:"https://media.example.invalid/one.m3u8"}],{state:"candidates",streams:[{url:"https://media.example.invalid/one.m3u8"}]},2).hlsTest.state,"duplicate");
+});
+
+
+test("temporary labels reflect reported PikaShow and MovieDrive metadata; flag hides names", async () => {
+  const result=await resolvePlavioHls(["tt1234567"],{value,fetcher:async()=>response([
+    {url:"https://media.example.invalid/a.m3u8",name:"PikaShow · 1080p"},
+    {url:"https://media.example.invalid/b.m3u8",description:"Source: Movie Drive"},
+    {url:"https://media.example.invalid/c.m3u8",provider:"New Cinema"},
+    {url:"https://media.example.invalid/d.m3u8",name:"1080p",description:"https://example.invalid/private?token=secret"},
+  ])});
+  const debug=appendPlavioHls([],result,1,20,true);
+  assert.deepEqual(debug.streams.map(s=>s.label), [
+    "Watch 1 · PikaShow · HLS test",
+    "Watch 2 · MovieDrive · HLS test",
+    "Watch 3 · New Cinema · HLS test",
+    "Watch 4 · Source not reported · HLS test",
+  ]);
+  assert.equal(plavioSourceName({source:"https://example.invalid/?token=secret"}),null);
+  assert.doesNotMatch(JSON.stringify(debug),/token=secret/);
+  const hidden=appendPlavioHls([],result,1,20,false);
+  assert.deepEqual(hidden.streams.map(s=>s.label),["Watch 1 · HLS test","Watch 2 · HLS test","Watch 3 · HLS test","Watch 4 · HLS test"]);
+  assert.doesNotMatch(JSON.stringify(hidden),/PikaShow|MovieDrive|New Cinema|sourceName/);
+  assert.deepEqual(debug.streams.map(s=>s.url), hidden.streams.map(s=>s.url));
+});
+
+
+test("audio labels use reported languages and versions without guessing", async () => {
+  assert.equal(plavioAudioLabel({audioLanguages:["hi","eng"],name:"Dual Audio"}),"Hindi / English · Dual Audio");
+  assert.equal(plavioAudioLabel({description:"Source: MovieDrive\nAudio: Tamil | Telugu"}),"Tamil / Telugu");
+  assert.equal(plavioAudioLabel({name:"PikaShow · Hindi Dubbed · 1080p"}),"Hindi · Dubbed");
+  assert.equal(plavioAudioLabel({title:"Film Name",name:"Multi Audio"}),"Multi Audio");
+  assert.equal(plavioAudioLabel({name:"PikaShow 🇮🇳 1080p"}),null);
+  assert.equal(plavioAudioLabel({url:"https://example.invalid/hindi.m3u8"}),null);
+  assert.equal(plavioAudioLabel({title:"Hindi Medium"}),null);
+  assert.equal(plavioAudioLabel({description:"English subtitles"}),null);
+  const result=await resolvePlavioHls(["tt1234567"],{value,fetcher:async()=>response([
+    {url:"https://media.example.invalid/hindi.m3u8",name:"PikaShow",audioLanguage:"hin"},
+    {url:"https://media.example.invalid/unknown.m3u8",name:"MovieDrive"},
+  ])});
+  const shown=appendPlavioHls([],result,1,20,true);
+  const hidden=appendPlavioHls([],result,1,20,false);
+  assert.deepEqual(shown.streams.map(s=>s.audioLanguage),["Hindi","Language not reported"]);
+  assert.deepEqual(shown.streams.map(s=>s.audioLanguage),hidden.streams.map(s=>s.audioLanguage));
 });

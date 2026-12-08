@@ -2057,6 +2057,7 @@ export default function TestStreamPlayer({
                 <small>
                   {item.quality || "Unknown quality"} ·{" "}
                   {item.format || "Unknown format"}
+                  {sourceEndpoint === "/api/apple-streams" && item.audioLanguage ? ` · ${item.audioLanguage}` : ""}
                   {applePlayback &&
                   (item.format === "HLS" ||
                     item.format === "MP4")
