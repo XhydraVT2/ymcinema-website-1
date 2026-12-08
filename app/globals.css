@@ -1738,3 +1738,7 @@ body:has(.ym-private-welcome) .ymc-footer { display:none; }
     transform: none !important;
   }
 }
+
+/* Live TV navigation: keep every existing item reachable on compact screens. */
+.nav-links{justify-content:flex-start;justify-content:safe center}
+@media(max-width:767px){.ym-mobile-bottom-nav{grid-template-columns:repeat(6,minmax(0,1fr))}}

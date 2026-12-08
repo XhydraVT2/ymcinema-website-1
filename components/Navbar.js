@@ -11,6 +11,7 @@ const LINKS = [
   { href: "/series", label: "Series", on: (p) => p === "/series" || p.startsWith("/browse/hindi-series") },
   { href: "/tv-shows", label: "TV Shows", on: (p) => p === "/tv-shows" || p.startsWith("/browse/tv") || p.startsWith("/tv/") },
   { href: "/anime", label: "Anime", on: (p) => p === "/anime" || p.startsWith("/anime/") || p.startsWith("/browse/anime-") },
+  { href: "/live-tv", label: "Live TV", on: (p) => p === "/live-tv" || p.startsWith("/live-tv/") },
   { href: "/music", label: "Music", on: (p) => p.startsWith("/music") },
 ];
 
@@ -52,7 +53,7 @@ export default function Navbar() {
   // Invitation and sign-in experiences retain their own premium navigation.
   if (["/welcome", "/login", "/activate", "/reset-password"].includes(path)) return null;
   const hideMobileDock = ["/watch/", "/more-streams/", "/test-stream", "/special-request/"].some((prefix) => path.startsWith(prefix));
-  const otherSection = LINKS.filter((l) => !["/", "/bollywood", "/series"].includes(l.href)).some((l) => l.on(path));
+  const otherSection = LINKS.filter((l) => !["/", "/bollywood", "/series", "/live-tv"].includes(l.href)).some((l) => l.on(path));
 
   return (
     <>
@@ -102,6 +103,7 @@ export default function Navbar() {
           <Link href="/" aria-current={path === "/" ? "page" : undefined} className={path === "/" ? "on" : ""}><NavIcon name="home"/><span>Home</span></Link>
           <Link href="/bollywood" aria-current={LINKS[1].on(path) ? "page" : undefined} className={LINKS[1].on(path) ? "on" : ""}><NavIcon name="film"/><span>Bollywood</span></Link>
           <Link href="/series" aria-current={LINKS[3].on(path) ? "page" : undefined} className={LINKS[3].on(path) ? "on" : ""}><NavIcon name="tv"/><span>Series</span></Link>
+          <Link href="/live-tv" aria-current={path.startsWith("/live-tv") ? "page" : undefined} className={path.startsWith("/live-tv") ? "on" : ""}><NavIcon name="tv"/><span>Live TV</span></Link>
           <Link href="/search" aria-current={path.startsWith("/search") ? "page" : undefined} className={path.startsWith("/search") ? "on" : ""}><NavIcon name="search"/><span>Search</span></Link>
           <button type="button" aria-label="More sections" aria-controls="ym-mobile-menu-panel" aria-expanded={mobileMenuOpen} className={mobileMenuOpen || otherSection ? "on" : ""} onClick={() => setMobileMenuOpen((v) => !v)}><NavIcon name="more"/><span>More</span></button>
         </nav>
