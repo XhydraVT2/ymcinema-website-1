@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import PlayIcon from "../../components/PlayIcon";
 import { useYmPlaybackGate } from "../../lib/ym-auth/useYmPlaybackGate";
 import styles from "./live-tv.module.css";
+import { prefersNativeHls, playbackMode, playbackDiagnostic } from "../../lib/live-tv-playback.mjs";
 
 const statusNames = { live: "LIVE", upcoming: "UPCOMING", ended: "ENDED", unknown: "LISTED" };
 
@@ -30,32 +31,52 @@ function LiveVideo({ source, onFailure }) {
     let cancelled = false;
     let failed = false;
     let hls;
-    const fail = () => {
+    let mode = "initializing";
+    const fail = (type, detail, status) => {
       if (cancelled || failed) return;
       failed = true;
-      failureRef.current("This stream could not load. Try another Watch option or reconnect for fresh links.");
+      const diagnostic = playbackDiagnostic(mode, type, detail, status);
+      console.warn("[YMCINEMA Live TV]", diagnostic);
+      failureRef.current("This stream could not load (" + diagnostic + "). Try another Watch option or reconnect for fresh links.");
     };
-    video.addEventListener("error", fail);
+    const nativeError = () => fail("mediaError", "MEDIA_ERR_" + (video.error?.code || 0));
+    video.addEventListener("error", nativeError);
+    function nativeLoad() {
+      mode = "native";
+      video.src = source.url;
+      video.load();
+    }
     async function load() {
       try {
-        if (source.format !== "HLS" || video.canPlayType("application/vnd.apple.mpegurl")) {
-          video.src = source.url;
-          video.load();
-          return;
+        if (source.format !== "HLS") return nativeLoad();
+        const nativeSupported = Boolean(video.canPlayType("application/vnd.apple.mpegurl"));
+        const nativePreferred = prefersNativeHls(navigator);
+        // Apple browsers retain their proven native playback path.
+        if (nativePreferred && nativeSupported) return nativeLoad();
+
+        let Hls;
+        try { ({ default: Hls } = await import("hls.js")); }
+        catch {
+          if (cancelled) return;
+          if (nativeSupported) return nativeLoad();
+          return fail("initializationError", "hlsImportFailed");
         }
-        const { default: Hls } = await import("hls.js");
         if (cancelled) return;
-        if (!Hls.isSupported()) return fail();
+        mode = playbackMode({ nativePreferred, nativeSupported, hlsSupported: Hls.isSupported() });
+        if (mode === "native") return nativeLoad();
+        if (mode === "unsupported") return fail("unsupportedPlayback", "noHlsSupport");
         hls = new Hls({ enableWorker: true });
-        hls.on(Hls.Events.ERROR, (_event, data) => { if (data.fatal) fail(); });
+        hls.on(Hls.Events.ERROR, (_event, data) => {
+          if (data.fatal) fail(data.type, data.details, data.response?.code ?? data.networkDetails?.status);
+        });
         hls.loadSource(source.url);
         hls.attachMedia(video);
-      } catch { fail(); }
+      } catch { fail("initializationError", "playerSetupFailed"); }
     }
     load();
     return () => {
       cancelled = true;
-      video.removeEventListener("error", fail);
+      video.removeEventListener("error", nativeError);
       hls?.destroy();
       video.pause();
       video.removeAttribute("src");
