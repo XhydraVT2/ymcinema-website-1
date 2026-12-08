@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useYmPlaybackGate } from "../lib/ym-auth/useYmPlaybackGate";
+import { prefersNativeHls, playbackDiagnostic } from "../lib/live-tv-playback.mjs";
 
 function trackName(track, index, kind) {
   const name = String(track?.name || track?.label || "").trim();
@@ -707,19 +708,34 @@ export default function TestStreamPlayer({
           item.format === "HLS" ||
           /\.m3u8(?:[?#]|$)/i.test(item.url);
 
-        if (
-          isHls &&
-          video.canPlayType("application/vnd.apple.mpegurl")
-        ) {
+        // Use the same proven desktop HLS preference as Live TV, but only
+        // on the dedicated Apple movie page. Do not change source selection
+        // or the native playback path on iPhone, iPad, and Safari.
+        const appleMoviePage = sourceEndpoint === "/api/apple-streams" && type === "movie";
+        const nativeSupported = isHls && Boolean(video.canPlayType("application/vnd.apple.mpegurl"));
+        const preferNative = !appleMoviePage || prefersNativeHls(navigator);
+        function loadNative() {
           video.src = item.url;
           video.load();
           startSelectedStream();
+        }
+
+        if (isHls && nativeSupported && preferNative) {
+          loadNative();
         } else if (isHls) {
-          const { default: Hls } = await import("hls.js");
+          let Hls;
+          try {
+            ({ default: Hls } = await import("hls.js"));
+          } catch (error) {
+            if (cancelled) return;
+            if (appleMoviePage && nativeSupported) return loadNative();
+            throw error;
+          }
 
           if (cancelled) return;
 
           if (!Hls.isSupported()) {
+            if (appleMoviePage && nativeSupported) return loadNative();
             failSource("This browser cannot play this HLS stream.");
             return;
           }
@@ -740,8 +756,11 @@ export default function TestStreamPlayer({
 
           hls.on(Hls.Events.ERROR, (_event, data) => {
             if (data.fatal && !cancelled) {
+              const detail = appleMoviePage
+                ? " (" + playbackDiagnostic("hls.js", data.type, data.details, data.response?.code ?? data.networkDetails?.status) + ")"
+                : "";
               failSource(
-                "This HLS stream could not load. The source may block browser access or use unsupported codecs."
+                "This HLS stream could not load" + detail + ". The source may block browser access or use unsupported codecs."
               );
             }
           });
@@ -812,7 +831,7 @@ export default function TestStreamPlayer({
       video.removeAttribute("src");
       video.load();
     };
-  }, [selected, options, applePlayback]);
+  }, [selected, options, applePlayback, sourceEndpoint, type]);
 
   async function chooseWatch(index) {
     setError("");
