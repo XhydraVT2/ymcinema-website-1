@@ -1,44 +1,55 @@
 /* Dedicated Live TV presentation — no playback or shared-site styles. */
 .page {
   --live-accent: #ff6386;
-  --live-text-muted: #c0c4cf;
+  --live-text-muted: #d0d3dc;
   max-width: 1540px;
   margin: 0 auto;
-  padding: 112px var(--pad) 72px;
+  padding: 0 var(--pad) 72px;
   color: #f6f6fa;
   min-height: 75vh;
 }
 
+/* Full-bleed cinematic hero, echoing the existing YMCINEMA movie hero.
+   The stadium is decorative, and no video is autoplayed. */
 .hero {
   position: relative;
   isolation: isolate;
-  display: grid;
-  grid-template-columns: minmax(0, 1.28fr) minmax(0, 1fr);
-  align-items: center;
-  gap: clamp(24px, 4vw, 56px);
-  min-height: clamp(360px, 29vw, 430px);
+  width: 100vw;
+  margin-inline: calc(50% - 50vw);
+  min-height: clamp(620px, 76vh, 880px);
+  min-height: clamp(620px, 76svh, 880px);
+  display: flex;
+  align-items: flex-end;
   overflow: hidden;
-  padding: clamp(28px, 4.2vw, 58px);
-  border: 1px solid #ffffff26;
-  border-radius: 28px;
-  background:
-    linear-gradient(90deg, #100d17e8 0%, #100d17b0 36%, #0c15234d 68%, #0c15234d 100%),
-    linear-gradient(0deg, #10131b8c, transparent 45%),
-    url("/images/live-tv/cricket-stadium.webp") center 62% / cover no-repeat,
-    #152030;
-  box-shadow: 0 24px 70px #0006, inset 0 1px #ffffff12;
+  background: #10131b;
 }
-
+.hero::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  background: url("/images/live-tv/cricket-stadium.webp") center 65% / cover no-repeat;
+  pointer-events: none;
+}
 .hero::after {
   content: "";
   position: absolute;
   z-index: -1;
-  width: 72%;
-  height: 1px;
-  bottom: 0;
-  left: 0;
-  background: linear-gradient(90deg, transparent, #ff668b7a, transparent);
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgba(5,8,13,.87) 0%, rgba(8,12,20,.68) 29%, rgba(9,13,22,.18) 68%, rgba(9,13,22,.20) 100%),
+    linear-gradient(180deg, rgba(7,10,17,.30) 0%, transparent 38%, rgba(11,15,22,.18) 52%, rgba(11,15,22,.78) 87%, #10131b 100%);
   pointer-events: none;
+}
+.heroInner {
+  width: min(100%, 1780px);
+  margin: 0 auto;
+  padding: 152px clamp(24px, 5vw, 92px) clamp(58px, 8vh, 96px);
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, .9fr);
+  align-items: end;
+  gap: clamp(30px, 6vw, 100px);
+  min-width: 0;
 }
 
 .heroCopy { min-width: 0; }
@@ -66,17 +77,18 @@
   box-shadow: 0 0 0 4px #ff52791b, 0 0 14px #ff5279;
 }
 .hero h1 {
-  font-size: clamp(42px, 6.5vw, 86px);
+  font-size: clamp(54px, 7.2vw, 108px);
   font-weight: 800;
   line-height: 1;
   letter-spacing: -.055em;
-  margin: 20px 0 16px;
+  margin: 18px 0 15px;
+  text-shadow: 0 8px 34px #0008;
 }
 .hero h1 span { color: var(--live-accent); }
 .hero p {
   color: var(--live-text-muted);
   line-height: 1.65;
-  max-width: 520px;
+  max-width: 560px;
   font-size: clamp(14px, 1.5vw, 17px);
 }
 .heroActions, .playerActions {
@@ -110,36 +122,99 @@
 }
 .secondary:hover { background: #ffffff1d; border-color: #ffffff50; }
 
-.feature {
-  position: relative;
+.heroEvent {
   display: flex;
   flex-direction: column;
-  gap: 15px;
+  align-items: flex-start;
+  gap: 7px;
+  margin: 0 0 16px;
   min-width: 0;
+}
+.heroEvent .eventTop { justify-content: flex-start; gap: 10px; }
+.heroEvent strong {
+  font-size: clamp(19px, 2.4vw, 31px);
+  line-height: 1.2;
+  font-weight: 750;
+  text-shadow: 0 2px 18px #0009;
   overflow-wrap: anywhere;
-  padding: clamp(23px, 3vw, 36px);
-  border: 1px solid #c7e5d332;
-  border-radius: 22px;
-  background: linear-gradient(150deg, #182925a6, #111a25d9);
-  backdrop-filter: blur(9px);
-  -webkit-backdrop-filter: blur(9px);
-  box-shadow: inset 0 1px #ffffff0e, 0 14px 38px #0002;
 }
-.feature::before {
-  content: "";
-  width: 35px;
-  height: 3px;
-  border-radius: 12px;
-  background: #ff7b99;
-  box-shadow: 0 0 14px #ff63864d;
+.heroEvent time, .event time { font-size: 13px; color: #d0d3dc; }
+.heroNavigation {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 22px;
+  max-width: 570px;
 }
-.featureLabel { font-size: 10px; }
-.feature strong {
-  font-size: clamp(24px, 3vw, 38px);
-  line-height: 1.15;
-  letter-spacing: -.025em;
+.heroCounter { font-size: 12px; font-weight: 800; letter-spacing: .09em; flex: none; }
+.heroCounter span { color: #b1b6c0; }
+.heroSegments { flex: 1; display: flex; align-items: center; min-width: 65px; gap: 5px; }
+.segment, .segmentActive { flex: 1; min-width: 0; height: 28px; border: 0; background: none; cursor: pointer; padding: 0; display: flex; align-items: center; }
+.segment::after, .segmentActive::after { content: ""; width: 100%; height: 3px; border-radius: 10px; background: #ffffff44; }
+.segmentActive::after { background: #ff97b1; }
+.heroArrow {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 1px solid #ffffff55;
+  background: #19212bbb;
+  color: #fff;
+  font-size: 27px;
+  line-height: 1;
+  cursor: pointer;
 }
-.feature p { font-size: 14px; }
+.heroArrow:hover { background: #ffffff30; }
+.heroPreview { min-width: 0; }
+.previewLabel {
+  display: block;
+  color: #d9dbe2;
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: .18em;
+  padding-left: 10px;
+  border-left: 2px solid #fff;
+  margin-bottom: 13px;
+}
+.previewRow { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 12px; }
+.previewCard {
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
+}
+.previewArt {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: 9px;
+  aspect-ratio: 16/10;
+  border: 1px solid #ffffff29;
+  border-radius: 13px;
+  background: linear-gradient(135deg, #111a2360, #0a0e15ab), url("/images/live-tv/cricket-stadium.webp") 72% center / cover;
+  box-shadow: 0 7px 20px #0004;
+}
+.previewArt > svg { position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%); width: 24px; height: 24px; filter: drop-shadow(0 2px 7px #000); }
+.previewArt .badge, .previewArt .liveBadge { font-size: 8px; padding: 4px 6px; }
+.previewCard strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-top: 8px;
+  font-size: 12px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.previewCard:hover .previewArt { border-color: #ff97b1; }
 .eventTop {
   display: flex;
   justify-content: space-between;
@@ -313,7 +388,7 @@
   }
 }
 .event strong { font-size: 17px; line-height: 1.3; letter-spacing: -.014em; }
-.event time, .feature time { font-size: 13px; color: #c4c5d0; }
+.event time { font-size: 13px; color: #c4c5d0; }
 .watchLabel {
   display: flex;
   align-items: center;
@@ -342,22 +417,26 @@
   background: linear-gradient(145deg, #252733, #11141e);
 }
 @media (max-width: 767px) {
-  .page { padding: 100px 16px 40px; }
-  .hero {
+  .page { padding: 0 16px 40px; }
+  .hero { min-height: 0; }
+  .hero::before { background-position: 72% center; }
+  .hero::after {
+    background: linear-gradient(180deg, #0b101a50 0%, #0a101a44 25%, #090e17bd 65%, #10131b 100%), linear-gradient(90deg, #080b137a, #080b1326);
+  }
+  .heroInner {
     grid-template-columns: 1fr;
-    padding: 25px 19px;
-    border-radius: 22px;
-    gap: 22px;
+    gap: 24px;
+    padding: 154px 20px 28px;
+    width: 100%;
   }
-  .hero {
-    min-height: 0;
-    background:
-      linear-gradient(180deg, #100d17c9 0%, #10141b82 50%, #10131b9e 100%),
-      url("/images/live-tv/cricket-stadium.webp") 75% center / cover no-repeat,
-      #152030;
-  }
-  .hero h1 { font-size: clamp(40px, 11vw, 62px); margin: 16px 0 12px; }
-  .feature { padding: 19px; gap: 12px; border-radius: 17px; }
+  .hero h1 { font-size: clamp(44px, 12vw, 68px); margin: 17px 0 12px; }
+  .heroEvent strong { font-size: 19px; }
+  .heroPreview { padding-top: 4px; }
+  .previewRow { gap: 8px; grid-template-columns: repeat(3,minmax(0,1fr)); }
+  .previewArt { border-radius: 10px; padding: 6px; }
+  .previewCard strong { font-size: 11px; }
+  .heroNavigation { gap: 7px; }
+  .heroArrow { width: 38px; height: 38px; }
   .sportNav { margin-top: 24px; padding: 9px; gap: 7px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .sportNav::-webkit-scrollbar { display: none; }
   .sportTab, .sportTabActive { padding: 10px 14px; font-size: 13px; }

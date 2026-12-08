@@ -101,6 +101,7 @@ async function request(url, options = {}) {
 export default function LiveTv() {
   const [catalog, setCatalog] = useState(null);
   const [sportFilter, setSportFilter] = useState("all");
+  const [heroChoice, setHeroChoice] = useState(null);
   const [catalogError, setCatalogError] = useState("");
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [refresh, setRefresh] = useState(0);
@@ -227,24 +228,48 @@ export default function LiveTv() {
   const activeSport = tabs.some(tab => tab.id === sportFilter) ? sportFilter : "all";
   const visibleSections = activeSport === "all" ? sections : sections.filter(group => group.sportId === activeSport);
   const hasEvents = sections.length > 0;
+  // Feature only real cricket listings, with the live provider selection first.
+  const allCricket = groups.find(group => group.id === "all-cricket")?.events || [];
+  const heroEvents = [...new Map([...(featured ? [featured] : []), ...allCricket].map(item => [item.id, item])).values()].slice(0, 8);
+  const heroIndex = Math.max(0, heroEvents.findIndex(item => item.id === heroChoice));
+  const heroEvent = heroEvents[heroIndex];
+  const moreCricket = Array.from({ length: Math.min(3, Math.max(0, heroEvents.length - 1)) }, (_, i) => heroEvents[(heroIndex + i + 1) % heroEvents.length]);
+  function moveHero(direction) {
+    if (heroEvents.length > 1) setHeroChoice(heroEvents[(heroIndex + direction + heroEvents.length) % heroEvents.length].id);
+  }
 
   return <main className={styles.page}>
     <header className={styles.hero}>
-      <div className={styles.heroCopy}>
-        <span className={styles.eyebrow}><span className={styles.signal}/> YMCINEMA · LIVE TV</span>
-        <h1>Live Cricket<span>.</span></h1>
-        <p>From the first ball to the final over. Explore live cricket, India matches, upcoming fixtures and more sports.</p>
-        <div className={styles.heroActions}>
-          {featured && <button className="btn primary" type="button" disabled={busy} onClick={() => open(featured)}><PlayIcon /> Watch live</button>}
-          <button className={styles.secondary} type="button" disabled={catalogLoading} onClick={() => setRefresh(n => n + 1)}>{catalogLoading ? "Updating…" : "Refresh listings"}</button>
+      <div className={styles.heroInner}>
+        <div className={styles.heroCopy}>
+          <span className={styles.eyebrow}><span className={styles.signal}/> YMCINEMA · LIVE TV</span>
+          <h1>Live Cricket<span>.</span></h1>
+          {heroEvent ? <div className={styles.heroEvent}>
+            <EventInfo event={heroEvent}/>
+          </div> : <div className={styles.heroEvent}><strong>{catalogLoading ? "Checking live cricket…" : catalogError ? "Listings unavailable" : "No cricket listings right now"}</strong></div>}
+          <p>From the first ball to the final over. Explore live cricket, India matches, upcoming fixtures and more sports.</p>
+          <div className={styles.heroActions}>
+            {heroEvent && <button className="btn primary" type="button" disabled={busy} onClick={() => open(heroEvent)}><PlayIcon /> {heroEvent.status === "live" ? "Watch live" : "Watch options"}</button>}
+            <button className={styles.secondary} type="button" disabled={catalogLoading} onClick={() => setRefresh(n => n + 1)}>{catalogLoading ? "Updating…" : "Refresh listings"}</button>
+          </div>
+          {heroEvents.length > 1 && <div className={styles.heroNavigation} aria-label="Featured cricket navigation">
+            <span className={styles.heroCounter}>{String(heroIndex + 1).padStart(2, "0")} <span>/ {String(heroEvents.length).padStart(2, "0")}</span></span>
+            <div className={styles.heroSegments}>
+              {heroEvents.map((item, i) => <button key={item.id} type="button" aria-label={"Preview " + item.title} aria-pressed={heroIndex === i} className={heroIndex === i ? styles.segmentActive : styles.segment} onClick={() => setHeroChoice(item.id)} />)}
+            </div>
+            <button className={styles.heroArrow} type="button" aria-label="Previous featured cricket" onClick={() => moveHero(-1)}>‹</button>
+            <button className={styles.heroArrow} type="button" aria-label="Next featured cricket" onClick={() => moveHero(1)}>›</button>
+          </div>}
         </div>
-      </div>
-      <div className={styles.feature}>
-        <span className={styles.featureLabel}>FEATURED CRICKET</span>
-        {featured ? <EventInfo event={featured} /> : <>
-          <strong>{catalogLoading ? "Checking live cricket…" : catalogError ? "Listings unavailable" : "No live cricket right now"}</strong>
-          <p>{catalogLoading ? "Looking for available events." : "Available fixtures and channels appear below when supplied."}</p>
-        </>}
+        {moreCricket.length > 0 && <aside className={styles.heroPreview} aria-label="Explore more cricket">
+          <span className={styles.previewLabel}>EXPLORE CRICKET</span>
+          <div className={styles.previewRow}>
+            {moreCricket.map(item => <button key={item.id} className={styles.previewCard} type="button" onClick={() => setHeroChoice(item.id)} aria-label={"Preview " + item.title}>
+              <span className={styles.previewArt}><span className={item.status === "live" ? styles.liveBadge : styles.badge}>{statusNames[item.status] || "LISTED"}</span><PlayIcon size={22}/></span>
+              <strong>{item.title}</strong>
+            </button>)}
+          </div>
+        </aside>}
       </div>
     </header>
 
