@@ -179,6 +179,7 @@ export default function TestStreamPlayer({
   const [controlsVisible, setControlsVisible] = useState(true);
   const [skipToast, setSkipToast] = useState("");
   const [options, setOptions] = useState([]);
+  const [hlsTest, setHlsTest] = useState(null);
   const [selected, setSelected] = useState(-1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -215,6 +216,7 @@ export default function TestStreamPlayer({
     setError("");
     setMessage("");
     setOptions([]);
+    setHlsTest(null);
     setSelected(-1);
 
     const query = new URLSearchParams({
@@ -259,6 +261,9 @@ export default function TestStreamPlayer({
           );
         }
 
+        if (!controller.signal.aborted && sourceEndpoint === "/api/apple-streams" && type === "movie") {
+          setHlsTest(data?.hlsTest || null);
+        }
         const streams = extractStreams(data);
 
         // Friendly empty state for ALL stream sources.
@@ -2012,6 +2017,16 @@ export default function TestStreamPlayer({
         {!loading && !options.length && !error && (
           <p className="test-stream-help">
             No streams available for this selection.
+          </p>
+        )}
+
+        {!loading && hlsTest && hlsTest.state !== "not-configured" && (
+          <p className="test-stream-help" role="status">
+            {hlsTest.state === "candidates" ? `New HLS test: ${hlsTest.count} candidate${hlsTest.count === 1 ? "" : "s"} found. Select a Watch option marked HLS test to verify playback.` :
+              hlsTest.state === "none" ? "New HLS test: no recognizable HLS sources returned for this movie." :
+              hlsTest.state === "duplicate" ? "New HLS test: candidate URLs already exist in the current Watch choices." :
+              hlsTest.state === "partial" ? "New HLS test: no recognizable HLS candidates from the successful request; another request failed." :
+              "New HLS test: source is temporarily unavailable or misconfigured. Existing Watch options are unaffected."}
           </p>
         )}
 

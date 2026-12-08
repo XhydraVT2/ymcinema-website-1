@@ -1,6 +1,7 @@
 
 import { NextResponse } from "next/server";
 import { tmdb } from "../../../lib/tmdb";
+import { resolvePlavioHls, appendPlavioHls } from "../../../lib/apple-plavio.mjs";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -287,7 +288,14 @@ export async function GET(request) {
     )
   );
 
-  const manifestGroups = await Promise.all(manifestRequests);
+  // New provider is movie-only, and restricted to this existing Apple endpoint.
+  // Run in parallel; a provider failure cannot remove the established sources.
+  const [manifestGroups, plavio] = await Promise.all([
+    Promise.all(manifestRequests),
+    type === "movie" ? resolvePlavioHls(ids, {
+      log: info => console.info("[Apple Streams] Plavio test:", info),
+    }).catch(() => ({ streams: [], state: "unavailable" })) : Promise.resolve(null),
+  ]);
 
   const streams = manifestGroups.flat();
 
@@ -322,8 +330,7 @@ export async function GET(request) {
 
   let penguPlayNumber = 0;
 
-  return json({
-    streams: unique.map((stream, index) => {
+  const existingStreams = unique.map((stream, index) => {
       const number = String(index + 1).padStart(2, "0");
 
       const label =
@@ -338,9 +345,14 @@ export async function GET(request) {
         provider: stream.provider,
         label,
       };
-    }),
+    });
+  const experiment = plavio ? appendPlavioHls(existingStreams, plavio, penguPlayNumber + 1) : null;
+  const combined = [...existingStreams, ...(experiment?.streams || [])];
 
-    note: unique.length
+  return json({
+    streams: combined,
+    ...(experiment ? { hlsTest: experiment.hlsTest } : {}),
+    note: combined.length
       ? null
       : "No recognizable direct HLS/MP4 streams were returned by the configured sources.",
   });
