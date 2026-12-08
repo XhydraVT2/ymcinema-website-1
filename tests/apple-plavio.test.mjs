@@ -107,3 +107,20 @@ test("audio labels use reported languages and versions without guessing", async 
   assert.deepEqual(shown.streams.map(s=>s.audioLanguage),["Hindi","Language not reported"]);
   assert.deepEqual(shown.streams.map(s=>s.audioLanguage),hidden.streams.map(s=>s.audioLanguage));
 });
+
+test("unusual and deeply nested metadata never removes working HLS choices", async () => {
+  // JSON.parse accepts deeply nested arrays which can overflow recursive label parsers.
+  const nested = "[".repeat(3000) + '"hi"' + "]".repeat(3000);
+  const raw = '{"streams":[{"url":"https://media.example.invalid/a.m3u8","name":"PikaShow · 1080p","audioLanguages":' + nested + '},{"url":"https://media.example.invalid/b.m3u8","name":"MovieDrive · 720p","language":{"code":"en","label":"English"}},{"url":"https://media.example.invalid/c.m3u8","audio":[null,7,true,{},["hi"]]}]}';
+  const result = await resolvePlavioHls(["tt1234567"], {value, fetcher: async () => ({ok:true, text:async()=>raw})});
+  assert.equal(result.state, "candidates");
+  assert.deepEqual(result.streams.map(({url, quality, format}) => ({url,quality,format})), [
+    {url:"https://media.example.invalid/a.m3u8",quality:"1080P",format:"HLS"},
+    {url:"https://media.example.invalid/b.m3u8",quality:"720P",format:"HLS"},
+    {url:"https://media.example.invalid/c.m3u8",quality:"Video",format:"HLS"},
+  ]);
+  const merged = appendPlavioHls([], result, 1, 20, true);
+  assert.equal(merged.streams[0].audioLanguage, "Language not reported");
+  assert.equal(merged.streams[1].audioLanguage, "English");
+  assert.equal(merged.streams[2].audioLanguage, "Hindi");
+});
