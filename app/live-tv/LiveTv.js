@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import PlayIcon from "../../components/PlayIcon";
+import CarouselRail from "../../components/CarouselRail";
+import { organizeLiveTv } from "../../lib/live-tv-sections.mjs";
 import { useYmPlaybackGate } from "../../lib/ym-auth/useYmPlaybackGate";
 import styles from "./live-tv.module.css";
 import { prefersNativeHls, playbackMode, playbackDiagnostic } from "../../lib/live-tv-playback.mjs";
@@ -98,6 +100,7 @@ async function request(url, options = {}) {
 
 export default function LiveTv() {
   const [catalog, setCatalog] = useState(null);
+  const [sportFilter, setSportFilter] = useState("all");
   const [catalogError, setCatalogError] = useState("");
   const [catalogLoading, setCatalogLoading] = useState(true);
   const [refresh, setRefresh] = useState(0);
@@ -220,7 +223,10 @@ export default function LiveTv() {
 
   const featured = catalog?.featured;
   const groups = Array.isArray(catalog?.groups) ? catalog.groups : [];
-  const hasEvents = groups.some(group => group.events.length > 0);
+  const { sections, tabs } = organizeLiveTv(groups);
+  const activeSport = tabs.some(tab => tab.id === sportFilter) ? sportFilter : "all";
+  const visibleSections = activeSport === "all" ? sections : sections.filter(group => group.sportId === activeSport);
+  const hasEvents = sections.length > 0;
 
   return <main className={styles.page}>
     <header className={styles.hero}>
@@ -275,12 +281,17 @@ export default function LiveTv() {
 
     {catalogLoading && !catalog && <p className="test-stream-help" role="status">Loading sports listings…</p>}
     {!catalogLoading && catalog && !hasEvents && <p className="test-stream-help">No events or channels are available right now. Check back later.</p>}
-    {groups.filter(group => group.events.length > 0).map(group => <section key={group.id} className={styles.rail} aria-labelledby={"live-" + group.id}>
+    {tabs.length > 1 && <nav className={styles.sportNav} aria-label="Filter Live TV by sport">
+      {tabs.map(tab => <button key={tab.id} type="button" className={activeSport === tab.id ? styles.sportTabActive : styles.sportTab} aria-pressed={activeSport === tab.id} onClick={() => setSportFilter(tab.id)}>{tab.label}</button>)}
+    </nav>}
+    {visibleSections.map(group => <section key={group.id} className={styles.rail} aria-labelledby={"live-" + group.id}>
       <div className={styles.sectionHeader}><h2 id={"live-" + group.id}>{group.title}</h2><span>{group.events.length} available</span></div>
       <div className={styles.cards}>
+        <CarouselRail label={group.title}>
         {group.events.map(item => <button className={styles.event} key={item.id} disabled={busy} type="button" onClick={() => open(item)}>
           <EventInfo event={item}/><span className={styles.watchLabel}><PlayIcon/> Watch options</span>
         </button>)}
+        </CarouselRail>
       </div>
     </section>)}
   </main>;
