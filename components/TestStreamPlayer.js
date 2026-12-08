@@ -1470,7 +1470,7 @@ export default function TestStreamPlayer({
 
                   <div className="ym-player-now">
                     <strong>
-                      {options[selected]?.label || "Your movie"}
+                      {options[selected]?.label?.replace(/ · HLS test$/, "") || "Your movie"}
                     </strong>
                   </div>
                 </div>
@@ -1654,7 +1654,7 @@ export default function TestStreamPlayer({
                       />
 
                       <span className="ym-player-toolbar-time">
-                        {options[selected]?.label || "Now playing"}
+                        {options[selected]?.label?.replace(/ · HLS test$/, "") || "Now playing"}
                       </span>
                     </div>
 
@@ -2041,11 +2041,11 @@ export default function TestStreamPlayer({
 
         {!loading && hlsTest && hlsTest.state !== "not-configured" && (
           <p className="test-stream-help" role="status">
-            {hlsTest.state === "candidates" ? `New HLS test: ${hlsTest.count} candidate${hlsTest.count === 1 ? "" : "s"} found. Select a Watch option marked HLS test to verify playback.` :
-              hlsTest.state === "none" ? "New HLS test: no recognizable HLS sources returned for this movie." :
-              hlsTest.state === "duplicate" ? "New HLS test: candidate URLs already exist in the current Watch choices." :
-              hlsTest.state === "partial" ? "New HLS test: no recognizable HLS candidates from the successful request; another request failed." :
-              "New HLS test: source is temporarily unavailable or misconfigured. Existing Watch options are unaffected."}
+            {hlsTest.state === "candidates" ? `${hlsTest.count} stream${hlsTest.count === 1 ? "" : "s"} available. Select a Watch option to start watching.` :
+              hlsTest.state === "none" ? "No compatible HLS streams are currently available." :
+              hlsTest.state === "duplicate" ? "All available HLS streams are already listed." :
+              hlsTest.state === "partial" ? "No compatible HLS streams found. Some sources may be temporarily unavailable." :
+              "Sources are temporarily unavailable. Existing Watch options are unaffected."}
           </p>
         )}
 
@@ -2071,7 +2071,7 @@ export default function TestStreamPlayer({
               <span className="test-stream-source-play">▶</span>
 
               <span>
-                <strong>{item.label || item.provider || `Stream ${i + 1}`}</strong>
+                <strong>{item.label?.replace(/ · HLS test$/, "") || item.provider || `Stream ${i + 1}`}</strong>
 
                 <small>
                   {item.quality || "Unknown quality"} ·{" "}
