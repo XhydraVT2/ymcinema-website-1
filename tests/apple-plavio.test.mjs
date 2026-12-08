@@ -64,3 +64,28 @@ test("distinguishes no HLS, failed lookups, partial errors and disabled config",
   assert.equal(disabled.state,"not-configured");
   assert.equal(appendPlavioHls([{url:"https://media.example.invalid/one.m3u8"}],{state:"candidates",streams:[{url:"https://media.example.invalid/one.m3u8"}]},2).hlsTest.state,"duplicate");
 });
+
+test("series requests use the selected season and episode with IMDb and TMDB IDs", async () => {
+  const manifest = plavioManifest(value);
+  assert.equal(plavioEndpoint(manifest, "tt1234567:2:5", "series").href, "https://hd.plavio.site/u/example-private/stream/series/tt1234567%3A2%3A5.json");
+  assert.equal(plavioEndpoint(manifest, "tmdb:789:0:1", "series").href, "https://hd.plavio.site/u/example-private/stream/series/tmdb%3A789%3A0%3A1.json");
+  for (const id of ["tt1234567", "tt1234567:1:0", "tt1234567:-1:1", "tmdb:789:2:5/extra"]) {
+    assert.throws(() => plavioEndpoint(manifest, id, "series"));
+  }
+  assert.throws(() => plavioEndpoint(manifest, "tt1234567", "other"));
+  const calls = [];
+  const result = await resolvePlavioHls(["tt1234567:2:5","tmdb:789:2:5","tt1234567"], {
+    value, mediaType: "series", fetcher: async (url, options) => {
+      calls.push(url);
+      assert.equal(options.cache, "no-store");
+      return response([{url:"https://media.example.invalid/episode.m3u8",title:"1080p"}, {url:"https://media.example.invalid/episode.mkv",title:"1080p"}]);
+    },
+  });
+  assert.equal(result.state, "candidates");
+  assert.equal(result.streams.length, 1);
+  assert.deepEqual(calls, [
+    "https://hd.plavio.site/u/example-private/stream/series/tt1234567%3A2%3A5.json",
+    "https://hd.plavio.site/u/example-private/stream/series/tmdb%3A789%3A2%3A5.json",
+  ]);
+  assert.equal(appendPlavioHls([], result, 1).streams[0].label, "Watch 1 · HLS test");
+});
