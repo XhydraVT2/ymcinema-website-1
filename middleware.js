@@ -21,7 +21,10 @@ function redirectWithCookies(url, cookiesFromResponse) {
 }
 function reject(request, response, code, reason, nextPath) {
   if (request.nextUrl.pathname.startsWith('/api/')) {
-    return noCache(NextResponse.json({ error: reason }, { status: code }));
+    const reply = NextResponse.json({ error: reason }, { status: code });
+    // Even a denied API request must preserve refreshed Supabase cookies.
+    response.cookies.getAll().forEach(cookie => reply.cookies.set(cookie));
+    return noCache(reply);
   }
   const url = new URL(nextPath, request.url);
   if (nextPath === '/welcome') {

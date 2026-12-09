@@ -21,6 +21,15 @@ export async function POST(req) {
     let fn,params;
     if(action==='start') {
       if(!/^[0-9a-f-]{36}$/i.test(String(body.device_id||'')))return respond({error:'Invalid device ID'},400);
+      // Bind the requested viewing slot to this authenticated browser's
+      // registered device. A supplied device ID alone never grants access.
+      const cookieToken = req.cookies.get('ymcinema_device')?.value;
+      if (!validToken(cookieToken)) return respond({error:'Device registration required'},403);
+      const { data: device, error: deviceError } = await ctx.admin.from('ymcinema_devices')
+        .select('id').eq('user_id',ctx.user.id).eq('device_token_hash',hash(cookieToken))
+        .is('revoked_at',null).is('released_at',null).maybeSingle();
+      if (deviceError) throw deviceError;
+      if (!device || device.id !== body.device_id) return respond({error:'Device not authorized'},403);
       fn='ym_start_stream';params={p_user:ctx.user.id,p_device_id:body.device_id,p_hash:hash(body.session_token)};
     } else if(action==='heartbeat') {
       fn='ym_stream_heartbeat';params={p_user:ctx.user.id,p_hash:hash(body.session_token)};

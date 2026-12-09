@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createHash } from 'node:crypto';
 import { getYmIdentity } from '../../../../lib/ym-auth/admin';
+import { resolveDeviceToken } from '../../../../lib/ym-auth/device-identity.mjs';
 
 export const dynamic = 'force-dynamic';
 const headers = { 'Cache-Control': 'no-store' };
@@ -34,7 +35,7 @@ export async function GET(req) {
     const list = data || [];
     const activeCount = list.filter(d => !d.revoked_at && !d.released_at).length;
     return respond({ devices: list, active_count: activeCount,
-      current_device_id: thisDeviceId, max_devices:ctx.membership.max_devices });
+      current_device_id: thisDeviceId, unlimited:ctx.membership.role === 'admin', max_devices:ctx.membership.max_devices });
   } catch { return respond({ error:'Device list unavailable' }, 500); }
 }
 export async function POST(req) {
@@ -43,15 +44,33 @@ export async function POST(req) {
     const ctx=await access();
     if(!ctx) return respond({ error:'Sign in with an active membership' },403);
     const body=await req.json();
-    if(!validToken(body.token)) return respond({ error:'Invalid device token' },400);
+    const cookieToken = req.cookies.get(DEVICE_COOKIE)?.value;
+    // Only trust an existing cookie when it belongs to the authenticated user.
+    // Never let a freshly generated localStorage token create another slot
+    // when the same browser still has a valid server-side identity.
+    const findOwnedDevice = async token => {
+      const { data, error } = await ctx.admin.from('ymcinema_devices')
+        .select('id,revoked_at,released_at').eq('user_id',ctx.user.id)
+        .eq('device_token_hash',hash(token)).maybeSingle();
+      if (error) throw error;
+      return data;
+    };
+    if (body.verifyOnly === true) {
+      const device = validToken(cookieToken) ? await findOwnedDevice(cookieToken) : null;
+      if (!device || device.revoked_at || device.released_at)
+        return respond({ error:'Device not authorized. Sign in again from My Account.' },403);
+      return respond({ ok:true, device_id:device.id });
+    }
+    const token = await resolveDeviceToken(cookieToken, body.token, findOwnedDevice);
+    if (!token) return respond({ error:'Invalid device token' },400);
     const name=typeof body.name === 'string' ? body.name.slice(0,80) : 'Web browser';
     const { data, error } = await ctx.admin.rpc('ym_register_device',{
-      p_user:ctx.user.id,p_hash:hash(body.token),p_name:name,
+      p_user:ctx.user.id,p_hash:hash(token),p_name:name,
       p_agent:(req.headers.get('user-agent') || '').slice(0,350)
     });
     if(error) throw error;
-    const response = respond(data, data?.ok ? 200 : 409);
-    if (data?.ok) response.cookies.set(DEVICE_COOKIE, body.token, {
+    const response = respond(data?.ok ? { ...data, ...(token !== body.token ? { device_token: token } : {}) } : data, data?.ok ? 200 : 409);
+    if (data?.ok) response.cookies.set(DEVICE_COOKIE, token, {
       httpOnly: true, secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax', path: '/', maxAge: 60 * 60 * 24 * 365,
     });

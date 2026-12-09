@@ -99,15 +99,17 @@ export default function YmAdminDashboard() {
   async function changeMemberDevice(device, action) {
     if (!selectedMember || busy) return;
     const restoration = action === 'restore';
+    const release = action === 'release';
     const prompt = restoration
       ? 'Unblock this device? It may sign in again when an active device slot is free.'
+      : release ? 'Sign out this browser and free its slot? It can sign in again later.'
       : 'Block this device? It will lose access and any active stream sessions will end.';
     if (!confirm(prompt)) return;
 
     setBusy(true); setMessage('');
     try {
       const r = await fetch('/api/ym-admin/devices', {
-        method: restoration ? 'POST' : 'DELETE',
+        method: restoration ? 'POST' : release ? 'PATCH' : 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           user_id: selectedMember.user_id,
@@ -119,7 +121,7 @@ export default function YmAdminDashboard() {
       await fetchMemberDevices(selectedMember);
       setMessage(restoration
         ? 'Device unblocked. The member can sign in when a slot is free.'
-        : 'Device blocked by admin. Its active slot has been freed.');
+        : release ? 'Device signed out. Its slot is available again.' : 'Device blocked by admin. Its active slot has been freed.');
     } catch (e) {
       setMessage(e.message || 'Device update failed');
     } finally {
@@ -176,12 +178,12 @@ export default function YmAdminDashboard() {
           <thead><tr><th>Member</th><th>Role</th><th>Devices</th><th>Streams</th><th>Status</th><th>Action</th></tr></thead>
           <tbody>{members.map(m => <tr key={m.user_id}>
             <td>{m.email}{m.role === 'admin' && m.user_id === adminUserId ? ' (You)' : ''}</td><td>{m.role}</td>
-            <td>{m.role === 'admin' && m.user_id !== adminUserId ? m.max_devices : <input aria-label={`Device limit for ${m.email}`} type="number" min="1" max="20" value={m.max_devices} onChange={e => edit(m.user_id, 'max_devices', e.target.value)} />}</td>
-            <td>{m.role === 'admin' && m.user_id !== adminUserId ? m.max_streams : <input aria-label={`Stream limit for ${m.email}`} type="number" min="1" max="20" value={m.max_streams} onChange={e => edit(m.user_id, 'max_streams', e.target.value)} />}</td>
+            <td>{m.role === 'admin' ? 'Unlimited' : <input aria-label={`Device limit for ${m.email}`} type="number" min="1" max="20" value={m.max_devices} onChange={e => edit(m.user_id, 'max_devices', e.target.value)} />}</td>
+            <td>{m.role === 'admin' ? 'Unlimited' : <input aria-label={`Stream limit for ${m.email}`} type="number" min="1" max="20" value={m.max_streams} onChange={e => edit(m.user_id, 'max_streams', e.target.value)} />}</td>
             <td>{m.role === 'admin' ? m.status : <select aria-label={`Account status for ${m.email}`} value={m.status} onChange={e => edit(m.user_id, 'status', e.target.value)}>
               <option value="active">Active</option><option value="suspended">Suspended</option>
             </select>}</td>
-            <td>{m.role === 'admin' && m.user_id !== adminUserId ? 'Protected' : <>
+            <td>{m.role === 'admin' ? 'Unlimited access' : <>
               <button disabled={busy} className="ym-admin-save" onClick={() => update(m)}>Save</button>
               {m.role !== 'admin' && <> <button disabled={busy} className="ym-admin-save" onClick={() => viewDevices(m)}>Devices</button></>}
             </>}</td>
@@ -198,7 +200,8 @@ export default function YmAdminDashboard() {
           {activeDevices.length === 0 ? <p>No active devices.</p> : activeDevices.map(d =>
             <div className="ym-access-device" key={d.id}>
               <span><strong>{d.device_name}</strong><small>Last verified: {new Date(d.last_seen_at).toLocaleString()}</small></span>
-              <button disabled={busy} onClick={() => changeMemberDevice(d, 'revoke')} className="ym-admin-save">Block</button>
+              <span><button disabled={busy} onClick={() => changeMemberDevice(d, 'release')} className="ym-admin-save">Sign out</button>{' '}
+              <button disabled={busy} onClick={() => changeMemberDevice(d, 'revoke')} className="ym-admin-save">Block</button></span>
             </div>
           )}
           <h4>Signed-out devices (slots available)</h4>
@@ -220,6 +223,6 @@ export default function YmAdminDashboard() {
         {message && <p role="status" className="ym-auth-note">{message}</p>}
       </div>}
     </section>
-    <p className="ym-auth-caption">Signed-in device slots are enforced automatically. Signing out frees a slot while preserving device history. Admin-blocked devices require your approval to return.</p>
+    <p className="ym-auth-caption">Member device and stream limits are enforced automatically. Administrators have unlimited access. Signing out frees a slot while preserving device history. Admin-blocked devices require your approval to return.</p>
   </main>;
 }

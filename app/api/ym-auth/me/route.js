@@ -6,6 +6,7 @@ export async function GET() {
     const { user, membership } = await getYmIdentity();
     const payload = user ? { signedIn: true, email: user.email, id: user.id,
       role: membership?.role || null, status: membership?.status || 'unassigned',
+      unlimited: membership?.role === 'admin',
       max_devices: membership?.max_devices ?? null, max_streams: membership?.max_streams ?? null,
       expires_at: membership?.expires_at || null } : { signedIn: false };
     return NextResponse.json(payload, { headers: { 'Cache-Control': 'no-store' } });

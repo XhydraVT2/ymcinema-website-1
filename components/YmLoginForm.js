@@ -14,13 +14,14 @@ export default function YmLoginForm() {
   const [message, setMessage] = useState('');
   const [reset, setReset] = useState(false);
   const [deviceDenied, setDeviceDenied] = useState(false);
+  const [canManageDevices, setCanManageDevices] = useState(false);
   const nextParam = params.get('next');
   const next = nextParam?.startsWith('/') && !nextParam.startsWith('//') && !nextParam.includes('\\') ? nextParam : '/';
 
   async function submit(event) {
     event.preventDefault();
     if (pending) return;
-    setPending(true); setMessage(''); setDeviceDenied(false);
+    setPending(true); setMessage(''); setDeviceDenied(false); setCanManageDevices(false);
     try {
       const supabase = createYmBrowserClient();
       if (reset) {
@@ -40,9 +41,14 @@ export default function YmLoginForm() {
             router.replace(next);
             router.refresh();
           } catch (deviceError) {
-            // Sign out THIS browser only. Never invalidate the permitted
-            // device's session when a different browser exceeds the limit.
-            try { await supabase.auth.signOut({ scope: 'local' }); } catch {}
+            // A valid password with a full device allowance may still access
+            // the account-management page. Protected content remains blocked
+            // by middleware until this browser actually claims a free slot.
+            const allowRecovery = deviceError?.deviceLimit === true;
+            setCanManageDevices(allowRecovery);
+            if (!allowRecovery) {
+              try { await supabase.auth.signOut({ scope: 'local' }); } catch {}
+            }
             setDeviceDenied(true);
             setMessage(ymDeviceDenialMessage(deviceError));
           }
@@ -78,9 +84,10 @@ export default function YmLoginForm() {
           <span className="ym-auth-device-denied-symbol" aria-hidden="true">✕</span>
           <strong>Sorry, this device cannot sign in.</strong>
           <p>{message}</p>
+          {canManageDevices && <Link href="/account" className="ym-auth-home">Manage signed-in devices</Link>}
         </div> : message && <p className="ym-auth-note" role="status">{message}</p>}
         {params.get('error') && <p className="ym-auth-note">Your invitation link might have expired. Please request another invitation.</p>}
-        <button className="ym-auth-text-button" type="button" onClick={()=>{setReset(!reset);setMessage('');setDeviceDenied(false);}}>{reset ? 'Return to sign in' : 'Forgot password?'}</button>
+        <button className="ym-auth-text-button" type="button" onClick={()=>{setReset(!reset);setMessage('');setDeviceDenied(false);setCanManageDevices(false);}}>{reset ? 'Return to sign in' : 'Forgot password?'}</button>
         <div className="ym-auth-foot">Private membership · Access by invitation only</div>
       </section>
     </div>

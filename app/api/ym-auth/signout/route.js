@@ -28,9 +28,6 @@ export async function POST(req) {
     // as a fallback when a browser does not send the cookie.
     const candidates = [req.cookies.get(COOKIE)?.value, body?.token].filter(valid);
     const uniqueCandidates = [...new Set(candidates)];
-    if (!uniqueCandidates.length) {
-      return respond({ error: 'This browser could not be identified. Refresh and try Sign Out again.' }, 409);
-    }
 
     let device = null;
     for (const candidate of uniqueCandidates) {
@@ -43,11 +40,9 @@ export async function POST(req) {
       if (error) throw error;
       if (data) { device = data; break; }
     }
-    if (!device) {
-      return respond({ error: 'This browser registration was not found. Refresh My Devices and try again.' }, 409);
-    }
-
-    if (!device.revoked_at && !device.released_at) {
+    // No registration (or an already released/blocked registration) is a
+    // successful local sign-out, not a reason to trap the user in the account.
+    if (device && !device.revoked_at && !device.released_at) {
       const { data, error } = await ctx.admin.rpc('ym_release_device', {
         p_user: ctx.user.id,
         p_device_id: device.id,
@@ -58,7 +53,7 @@ export async function POST(req) {
       }
     }
 
-    const reply = respond({ ok: true, released: !device.released_at && !device.revoked_at });
+    const reply = respond({ ok: true, released: !!device && !device.released_at && !device.revoked_at });
     reply.cookies.set(COOKIE, '', {
       httpOnly: true,
       sameSite: 'lax',

@@ -46,7 +46,7 @@ async function changeDevice(request, action) {
     if (!member || member.role === 'admin') {
       return response({ error: 'Administrator devices are protected' }, 403);
     }
-    const functionName = action === 'restore' ? 'ym_restore_device' : 'ym_revoke_device';
+    const functionName = action === 'restore' ? 'ym_restore_device' : action === 'release' ? 'ym_release_device' : 'ym_revoke_device';
     const { data, error } = await ctx.admin.rpc(functionName, {
       p_user: user_id, p_device_id: device_id,
     });
@@ -65,3 +65,5 @@ async function changeDevice(request, action) {
 
 export async function DELETE(request) { return changeDevice(request, 'revoke'); }
 export async function POST(request) { return changeDevice(request, 'restore'); }
+
+export async function PATCH(request) { return changeDevice(request, 'release'); }

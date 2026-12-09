@@ -38,51 +38,14 @@ export async function PATCH(request) {
     if (targetError) throw targetError;
     if (!target) return NextResponse.json({ error: 'Account not found' }, { status: 404, headers: noStore });
 
-    let data;
-    let error;
     if (target.role === 'admin') {
-      // An administrator may adjust only their own allowances. Other admin
-      // accounts remain protected, and role/status cannot be changed here.
-      if (uid !== ctx.user.id || body.status !== target.status) {
-        return NextResponse.json({ error: 'Other administrator accounts are protected' },
-          { status: 403, headers: noStore });
-      }
-
-      // Do not lower the device allowance below the number of currently
-      // signed-in devices. This avoids silently leaving excess sessions active.
-      const { count, error: countError } = await ctx.admin
-        .from('ymcinema_devices')
-        .select('id', { count: 'exact', head: true })
-        .eq('user_id', uid)
-        .is('revoked_at', null)
-        .is('released_at', null);
-      if (countError) throw countError;
-      if (devices < (count || 0)) {
-        return NextResponse.json({
-          error: `This account currently has ${count} signed-in device(s). Sign out extra devices before lowering the device limit.`,
-        }, { status: 409, headers: noStore });
-      }
-
-      const { data: updated, error: updateError } = await ctx.admin
-        .from('ymcinema_memberships')
-        .update({ max_devices: devices, max_streams: streams })
-        .eq('user_id', uid)
-        .eq('role', 'admin')
-        .select('user_id,max_devices,max_streams,status')
-        .maybeSingle();
-      if (updateError) throw updateError;
-      if (!updated) return NextResponse.json({ error: 'Could not update administrator limits' },
-        { status: 409, headers: noStore });
-      data = { ok: true, ...updated, released_devices: 0 };
-    } else {
-      // Atomic member update: the database function reconciles excess devices
-      // and stream sessions when limits are reduced.
-      const result = await ctx.admin.rpc('ym_admin_set_member_limits', {
-        p_user: uid, p_devices: devices, p_streams: streams, p_status: body.status,
-      });
-      data = result.data;
-      error = result.error;
+      // Admin allowances are unlimited by role, not a large numerical limit.
+      // The existing stored member-limit fields no longer apply to admins.
+      return NextResponse.json({error:'Administrator access is unlimited and protected'},{status:403,headers:noStore});
     }
+    const { data, error } = await ctx.admin.rpc('ym_admin_set_member_limits', {
+      p_user: uid, p_devices: devices, p_streams: streams, p_status: body.status,
+    });
     if(error) throw error;
     if(!data?.ok) return NextResponse.json({error:data?.error||'Could not update member'},
       {status:409,headers:noStore});
