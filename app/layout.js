@@ -1,6 +1,7 @@
 import "./globals.css";
 import { Outfit } from "next/font/google";
 import Navbar from "../components/Navbar";
+import YmViewerProfiles from "../components/YmViewerProfiles";
 import AmbientBackdrop from "../components/AmbientBackdrop";
 
 const font = Outfit({ subsets: ["latin"], display: "swap" });
@@ -14,10 +15,12 @@ export default function RootLayout({ children }) {
   return (
     <html lang="en">
       <body className={font.className}>
-        <AmbientBackdrop />
-        <Navbar />
-        {children}
-        <footer className="ymc-footer"><span>YMCINEMA</span></footer>
+        <YmViewerProfiles enabled={process.env.YM_PRIVATE_ACCESS_ENABLED === "true"}>
+          <AmbientBackdrop />
+          <Navbar viewerProfilesEnabled={process.env.YM_PRIVATE_ACCESS_ENABLED === "true"} />
+          {children}
+          <footer className="ymc-footer"><span>YMCINEMA</span></footer>
+        </YmViewerProfiles>
       </body>
     </html>
   );

@@ -25,7 +25,7 @@ function NavIcon({ name }) {
   return null;
 }
 
-export default function Navbar() {
+export default function Navbar({ viewerProfilesEnabled = false }) {
   const path = usePathname() || "/";
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -81,7 +81,7 @@ export default function Navbar() {
           <button type="button" className="icon-btn" aria-label={open ? "Close search" : "Open search"} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
             <NavIcon name="search" />
           </button>
-          <YmProfileMenu />
+          <YmProfileMenu viewerProfilesEnabled={viewerProfilesEnabled} />
         </div>
       </header>
 

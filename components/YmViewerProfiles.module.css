@@ -1,0 +1,38 @@
+.stage{position:relative;isolation:isolate;min-height:100vh;min-height:100dvh;display:grid;place-items:center;padding:100px 24px 48px;overflow:hidden;background:radial-gradient(ellipse at 12% 12%,#401d31 0%,transparent 55%),radial-gradient(ellipse at 86% 90%,#112e3b 0%,transparent 60%),#0a0e15;color:#f7f6fa;text-align:center}
+.light{position:absolute;z-index:-1;inset:-20%;opacity:.45;background:radial-gradient(ellipse at 50% 50%,#852848 0%,transparent 42%);filter:blur(40px);animation:drift 12s ease-in-out infinite alternate;pointer-events:none}
+.brand{position:absolute;top:30px;left:clamp(20px,5vw,76px);font-size:clamp(18px,2.2vw,25px);letter-spacing:.04em;font-weight:800}.brand span,.brand b{color:#ff527d}
+.content,.center,.welcome{position:relative;width:min(100%,960px);animation:rise .55s cubic-bezier(.2,.7,.2,1) both}
+.kicker,.welcome p{color:#ff86a5;font-size:12px;font-weight:800;letter-spacing:.26em;margin:0 0 14px}
+.content h1,.center h1,.welcome h1{font-size:clamp(36px,6vw,66px);font-weight:750;letter-spacing:-.04em;line-height:1.1;margin:0 0 12px;overflow-wrap:anywhere}
+.subtitle,.center p,.welcome>span:not(.avatar){color:#bcc2cd;font-size:clamp(15px,2vw,19px);margin:0}
+.rail{display:flex;flex-wrap:wrap;justify-content:center;gap:clamp(18px,3.5vw,34px);margin:42px 0 30px}
+.tile{display:flex;align-items:center;flex-direction:column;gap:13px;min-width:0;width:clamp(106px,15vw,145px);background:none;border:0;cursor:pointer;padding:0;color:#f7f6fa;animation:rise .5s cubic-bezier(.2,.7,.2,1) both;animation-delay:var(--delay,0ms)}
+.avatar,.addAvatar{display:grid;place-items:center;position:relative;aspect-ratio:1;width:100%;max-width:145px;border-radius:28%;overflow:hidden;isolation:isolate;box-shadow:0 15px 32px #0006,inset 0 0 0 1px #ffffff35;transition:transform .25s ease,box-shadow .25s ease;flex:none}
+.avatar,.palette button{background:linear-gradient(135deg,var(--a),var(--b))}
+.avatar[data-avatar=rose],.palette button[data-avatar=rose]{--a:#ff537e;--b:#751947}
+.avatar[data-avatar=ocean],.palette button[data-avatar=ocean]{--a:#4eacff;--b:#194073}
+.avatar[data-avatar=gold],.palette button[data-avatar=gold]{--a:#e5b858;--b:#8e4a25}
+.avatar[data-avatar=mint],.palette button[data-avatar=mint]{--a:#40b9b0;--b:#155153}
+.avatar[data-avatar=violet],.palette button[data-avatar=violet]{--a:#9f83ff;--b:#493275}
+.avatar[data-avatar=sunset],.palette button[data-avatar=sunset]{--a:#ff8763;--b:#982d4e}
+.avatarOrbit{position:absolute;inset:-28% -30% 23% 5%;border:1px solid #ffffff55;border-radius:50%;transform:rotate(-35deg);background:linear-gradient(130deg,#ffffff29,transparent);box-shadow:0 0 0 11px #ffffff0c;z-index:-1}
+.avatarLetter{font-size:clamp(46px,7vw,68px);font-weight:760;line-height:1;text-shadow:0 4px 15px #0004;color:white}
+.avatarSymbol{position:absolute;bottom:9%;right:12%;font-size:18px;color:#ffffffe0}
+.addAvatar{border:1.5px dashed #ffffff52;background:#ffffff09;color:#e1e1e9;font-size:58px;font-weight:300;box-shadow:none}
+.tile:hover .avatar,.tile:focus-visible .avatar,.tile:hover .addAvatar,.tile:focus-visible .addAvatar{transform:translateY(-5px) scale(1.04);box-shadow:0 0 0 3px #ff7a9c,0 14px 32px #0007}
+.name{font-size:16px;font-weight:650;overflow-wrap:anywhere;max-width:100%}.editLabel{font-size:12px;color:#ff9ab4}
+.actions{display:flex;flex-wrap:wrap;gap:12px;justify-content:center;margin:24px 0}
+.primary,.secondary{min-height:46px;border:1px solid #ffffff35;border-radius:99px;padding:11px 25px;font-weight:680;cursor:pointer;transition:background .2s,transform .2s}
+.primary{background:#f5f3f7;color:#131319;border-color:transparent}.secondary{background:#ffffff0d;color:#f7f5fa}.primary:hover,.secondary:hover{transform:translateY(-2px)}.secondary:hover{background:#ffffff1c}.primary:disabled,.secondary:disabled,.delete:disabled{opacity:.5;cursor:not-allowed;transform:none}
+.foot{font-size:13px;color:#b1b7c3;margin:16px auto 12px;max-width:460px}.link{font-size:13px;color:#d3cbdb;text-decoration:underline;text-underline-offset:3px}
+.editor{display:grid;justify-items:center;gap:14px;background:#ffffff08;border:1px solid #ffffff1b;border-radius:24px;padding:26px;max-width:410px;margin:26px auto 14px;text-align:left}
+.editor>.avatar{width:90px}.editor>.avatar .avatarLetter{font-size:44px}.editor label,.editor legend{font-size:13px;color:#dbe0e9;font-weight:650;justify-self:start}
+.editor input{width:100%;background:#0b1019;border:1px solid #ffffff30;border-radius:12px;padding:13px 14px;color:white;outline-offset:3px}
+.editor fieldset{border:0;width:100%;padding:0}.palette{display:flex;flex-wrap:wrap;gap:9px;justify-content:center;margin-top:12px}.palette button{display:grid;place-items:center;aspect-ratio:1;width:42px;border:2px solid transparent;border-radius:12px;cursor:pointer;color:white;font-size:21px}.palette button[aria-pressed=true]{border-color:white;box-shadow:0 0 0 2px #ff527d}
+.editor .actions{margin:8px 0 0}.delete{border:0;background:none;color:#ff94a9;font-size:13px;cursor:pointer;padding:8px}.error{color:#ff9eb2;font-size:13px;text-align:center}
+.welcome>.avatar{margin:0 auto 28px;animation:pop .7s cubic-bezier(.16,1,.3,1) both}.welcome h1{animation:rise .65s .12s both}.welcome p{margin-top:10px}
+.loader{height:40px;width:40px;border:3px solid #ffffff24;border-top-color:#ff6790;border-radius:50%;margin:0 auto 20px;animation:spin .8s linear infinite}
+.stage button:focus-visible,.stage a:focus-visible,.stage input:focus-visible{outline:2px solid #ff90ad;outline-offset:5px}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}@keyframes pop{from{opacity:0;transform:scale(.7)}to{opacity:1;transform:scale(1)}}@keyframes spin{to{transform:rotate(360deg)}}@keyframes drift{from{transform:translate(-7%,-4%)}to{transform:translate(7%,4%)}}
+@media(max-width:540px){.stage{padding:86px 16px 35px}.rail{margin:30px 0 20px;gap:22px 14px}.tile{width:calc((100% - 28px)/3);max-width:120px}.name{font-size:14px}.editor{padding:22px 14px}.brand{top:22px}}
+@media(prefers-reduced-motion:reduce){.light,.content,.center,.welcome,.tile,.loader,.welcome>.avatar,.welcome h1{animation:none}.tile .avatar,.tile .addAvatar,.primary,.secondary{transition:none}}
