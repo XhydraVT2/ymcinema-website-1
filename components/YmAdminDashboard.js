@@ -1,5 +1,6 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
+import styles from './YmAdminDashboard.module.css';
 import Link from 'next/link';
 
 export default function YmAdminDashboard() {
@@ -10,10 +11,13 @@ export default function YmAdminDashboard() {
   const [adminUserId, setAdminUserId] = useState(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [inviteMessage, setInviteMessage] = useState('');
   const [loading, setLoading] = useState(true);
   const [selectedMember, setSelectedMember] = useState(null);
   const [memberDevices, setMemberDevices] = useState([]);
   const [devicesLoading, setDevicesLoading] = useState(false);
+  const [devicesError, setDevicesError] = useState('');
+  const deviceRequest = useRef(null);
 
   async function load() {
     setLoading(true);
@@ -28,21 +32,21 @@ export default function YmAdminDashboard() {
       setLoading(false);
     }
   }
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); return () => deviceRequest.current?.abort(); }, []);
 
   async function invite(e) {
     e.preventDefault();
     if (busy) return;
-    setBusy(true); setMessage('');
+    setBusy(true); setInviteMessage('');
     try {
       const r = await fetch('/api/ym-admin/invite', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, max_devices: devices, max_streams: streams }),
       });
       const j = await r.json();
-      setMessage(r.ok ? `Invitation sent to ${email}. Check Spam if necessary.` : j.error || 'Invitation failed');
+      setInviteMessage(r.ok ? `Invitation sent to ${email}. Check Spam if necessary.` : j.error || 'Invitation failed');
       if (r.ok) { setEmail(''); await load(); }
-    } catch { setMessage('Network error sending invitation'); }
+    } catch { setInviteMessage('Network error sending invitation'); }
     finally { setBusy(false); }
   }
 
@@ -68,32 +72,61 @@ export default function YmAdminDashboard() {
     finally { setBusy(false); }
   }
 
+  function closeDevices() {
+    deviceRequest.current?.abort();
+    setSelectedMember(null); setMemberDevices([]); setDevicesLoading(false); setDevicesError('');
+  }
+
   async function fetchMemberDevices(member) {
-    setDevicesLoading(true);
+    deviceRequest.current?.abort();
+    const controller = new AbortController();
+    deviceRequest.current = controller;
+    setDevicesLoading(true); setDevicesError('');
     try {
       const r = await fetch(`/api/ym-admin/devices?user_id=${encodeURIComponent(member.user_id)}`, {
-        cache: 'no-store',
+        cache: 'no-store', signal: controller.signal,
       });
       const j = await r.json();
       if (!r.ok) throw Error(j.error || 'Unable to load devices');
-      setMemberDevices(j.devices || []);
+      if (!controller.signal.aborted) setMemberDevices(j.devices || []);
     } catch (e) {
-      setMessage(e.message);
+      if (!controller.signal.aborted) setDevicesError(e.message);
     } finally {
-      setDevicesLoading(false);
+      if (!controller.signal.aborted) setDevicesLoading(false);
     }
   }
 
   function viewDevices(m) {
-    if (selectedMember?.user_id === m.user_id) {
-      setSelectedMember(null);
-      setMemberDevices([]);
-      return;
-    }
-    setSelectedMember(m);
-    setMemberDevices([]);
-    setMessage('');
+    if (busy) return;
+    if (selectedMember?.user_id === m.user_id) { closeDevices(); return; }
+    setSelectedMember(m); setMemberDevices([]); setMessage('');
     fetchMemberDevices(m);
+  }
+
+  async function deleteMember(m) {
+    if (busy || m.role !== 'member' || m.user_id === adminUserId) return;
+    const confirmation = window.prompt(`Permanently delete ${m.email}? This removes their login, viewer profiles, device records and stream sessions. This cannot be undone. To confirm, type DELETE.`);
+    if (confirmation !== 'DELETE') return;
+    setBusy(true); setMessage('');
+    try {
+      const r = await fetch('/api/ym-admin/members', {
+        method:'DELETE', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({user_id:m.user_id,confirm:confirmation}),
+      });
+      const j = await r.json().catch(()=>({}));
+      if (!r.ok || !j.ok) {
+        if (j.auth_deleted) {
+          if (selectedMember?.user_id === m.user_id) closeDevices();
+          await load();
+        }
+        setMessage(j.error || 'Account deletion failed. Refresh before retrying.');
+        return;
+      }
+      if (selectedMember?.user_id === m.user_id) closeDevices();
+      setMembers(prev=>prev.filter(member=>member.user_id!==m.user_id));
+      setMessage(`Account deleted: ${m.email}. A new invitation is required to return.`);
+    } catch { setMessage('Network error deleting account. Refresh before retrying.'); }
+    finally { setBusy(false); }
   }
 
   async function changeMemberDevice(device, action) {
@@ -166,17 +199,18 @@ export default function YmAdminDashboard() {
         <label>Simultaneous streams<input type="number" min="1" max={Math.max(1, devices)} value={streams} onChange={e => setStreams(+e.target.value)} /></label>
         <button className="ym-auth-primary" disabled={busy}>Send invitation</button>
       </form>
-      {message && <p role="status" className="ym-auth-note">{message}</p>}
+      {inviteMessage && <p role="status" className="ym-auth-note">{inviteMessage}</p>}
     </section>
     <section className="ym-admin-card">
       <div className="ym-admin-head">
-        <div><h2>Accounts</h2><p>Change device allowances or suspend access.</p></div>
-        <button onClick={load} className="ym-admin-link" disabled={loading}>Refresh</button>
+        <div><h2>Accounts</h2><p>Manage allowances, devices, suspension and account deletion.</p></div>
+        <button onClick={load} className="ym-admin-link" disabled={loading || busy}>Refresh</button>
       </div>
+      {message && <p role="status" className="ym-auth-note">{message}</p>}
       {loading ? <p>Loading accounts…</p> : <div className="ym-admin-table-wrap">
         <table className="ym-admin-table">
           <thead><tr><th>Member</th><th>Role</th><th>Devices</th><th>Streams</th><th>Status</th><th>Action</th></tr></thead>
-          <tbody>{members.map(m => <tr key={m.user_id}>
+          <tbody>{members.map(m => <Fragment key={m.user_id}><tr>
             <td>{m.email}{m.role === 'admin' && m.user_id === adminUserId ? ' (You)' : ''}</td><td>{m.role}</td>
             <td>{m.role === 'admin' ? 'Unlimited' : <input aria-label={`Device limit for ${m.email}`} type="number" min="1" max="20" value={m.max_devices} onChange={e => edit(m.user_id, 'max_devices', e.target.value)} />}</td>
             <td>{m.role === 'admin' ? 'Unlimited' : <input aria-label={`Stream limit for ${m.email}`} type="number" min="1" max="20" value={m.max_streams} onChange={e => edit(m.user_id, 'max_streams', e.target.value)} />}</td>
@@ -184,18 +218,22 @@ export default function YmAdminDashboard() {
               <option value="active">Active</option><option value="suspended">Suspended</option>
             </select>}</td>
             <td>{m.role === 'admin' ? 'Unlimited access' : <>
-              <button disabled={busy} className="ym-admin-save" onClick={() => update(m)}>Save</button>
-              {m.role !== 'admin' && <> <button disabled={busy} className="ym-admin-save" onClick={() => viewDevices(m)}>Devices</button></>}
+              <div className={styles.actions}>
+                <button disabled={busy} className="ym-admin-save" onClick={() => update(m)}>Save</button>
+                <button disabled={busy} className="ym-admin-save" aria-expanded={selectedMember?.user_id === m.user_id}
+                  aria-controls={selectedMember?.user_id === m.user_id ? `member-devices-${m.user_id}` : undefined}
+                  onClick={() => viewDevices(m)}>{selectedMember?.user_id === m.user_id ? 'Devices ↑' : 'Devices ↓'}</button>
+                {m.role === 'member' && m.user_id !== adminUserId && <button type="button" className={styles.deleteButton} disabled={busy}
+                  onClick={() => deleteMember(m)} aria-label={`Delete account ${m.email}`}>Delete</button>}
+              </div>
             </>}</td>
-          </tr>)}</tbody>
-        </table>
-      </div>}
-      {selectedMember && <div className="ym-admin-member-devices">
-        <h3>Devices — {selectedMember.email}</h3>
+          </tr>
+      {selectedMember?.user_id === m.user_id && <tr className={styles.detailRow} id={`member-devices-${m.user_id}`}><td colSpan={6} className={styles.detailCell}><div className={`ym-admin-member-devices ${styles.detailPanel}`}>
+        <div className={styles.detailHeader}><h3>Devices — {selectedMember.email}</h3><button type="button" className="ym-admin-link" onClick={closeDevices} disabled={busy}>Close ↑</button></div>
         <p>{activeDevices.length} of {displayedMember?.max_devices ?? '?'} signed-in device slots in use. Previously used browsers remain in history.</p>
         <button type="button" className="ym-admin-link" disabled={devicesLoading || busy}
           onClick={() => fetchMemberDevices(selectedMember)}>Refresh Devices</button>
-        {devicesLoading ? <p>Loading devices…</p> : <>
+        {devicesLoading ? <p role="status">Loading devices…</p> : devicesError ? <p role="alert" className="ym-auth-note">{devicesError}</p> : <>
           <h4>Currently signed-in devices (occupying slots)</h4>
           {activeDevices.length === 0 ? <p>No active devices.</p> : activeDevices.map(d =>
             <div className="ym-access-device" key={d.id}>
@@ -221,7 +259,11 @@ export default function YmAdminDashboard() {
           <p>Normal Sign Out automatically frees a slot. Block is a separate administrator action. Previously blocked devices require Unblock; signed-out devices can sign in again without admin approval if a slot is available.</p>
         </>}
         {message && <p role="status" className="ym-auth-note">{message}</p>}
+      </div></td></tr>}
+          </Fragment>)}</tbody>
+        </table>
       </div>}
+
     </section>
     <p className="ym-auth-caption">Member device and stream limits are enforced automatically. Administrators have unlimited access. Signing out frees a slot while preserving device history. Admin-blocked devices require your approval to return.</p>
   </main>;

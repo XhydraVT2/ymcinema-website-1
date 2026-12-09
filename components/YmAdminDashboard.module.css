@@ -1,0 +1,13 @@
+.actions{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.deleteButton{background:transparent;color:#ff8ca9;border:1px solid rgba(255,88,130,.55);border-radius:8px;padding:8px 11px;cursor:pointer;white-space:nowrap}
+.deleteButton:hover{background:rgba(255,88,130,.14);border-color:#ff8ca9}
+.deleteButton:disabled{opacity:.5;cursor:not-allowed}
+:global(.ym-admin-table) .detailCell{max-width:none;padding:9px 12px 16px;background:rgba(255,255,255,.025)}
+.detailPanel{border:1px solid #45424d!important;border-radius:14px;padding:17px!important;margin:0!important;background:#11131c;animation:expandIn .2s ease-out both}
+.detailHeader{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.detailPanel h4{margin-top:16px}
+.detailPanel :global(.ym-access-device){flex-wrap:wrap}
+.detailPanel :global(.ym-access-device)>span:last-child{display:flex;gap:6px;flex-wrap:wrap}
+@keyframes expandIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:translateY(0)}}
+@media(max-width:767px){:global(.ym-admin-table) .detailRow{display:block;padding:0 0 14px}:global(.ym-admin-table) .detailCell{display:block;width:100%;font-weight:400!important}.detailPanel{padding:13px!important}.actions{gap:7px}}
+@media(prefers-reduced-motion:reduce){.detailPanel{animation:none}}

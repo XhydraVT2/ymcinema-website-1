@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { getYmAdmin } from '../../../../lib/ym-auth/admin';
+import { deleteYmMember } from '../../../../lib/ym-auth/delete-member.mjs';
 export const dynamic = 'force-dynamic';
 const noStore = { 'Cache-Control':'no-store' };
 export async function GET() {
@@ -51,4 +52,19 @@ export async function PATCH(request) {
       {status:409,headers:noStore});
     return NextResponse.json(data,{headers:noStore});
   } catch { return NextResponse.json({error:'Update failed'},{status:500,headers:noStore}); }
+}
+
+export async function DELETE(request) {
+  const origin = request.headers.get('origin');
+  if (origin && origin !== new URL(request.url).origin)
+    return NextResponse.json({error:'Origin denied'},{status:403,headers:noStore});
+  try {
+    const ctx = await getYmAdmin();
+    if (!ctx) return NextResponse.json({error:'Forbidden'},{status:403,headers:noStore});
+    const body = await request.json().catch(()=>null);
+    const {status,body:response} = await deleteYmMember(ctx,body);
+    return NextResponse.json(response,{status,headers:noStore});
+  } catch {
+    return NextResponse.json({error:'Could not delete account. Refresh the list before trying again.'},{status:500,headers:noStore});
+  }
 }
