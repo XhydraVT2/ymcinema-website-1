@@ -11,3 +11,24 @@
 @keyframes expandIn{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:translateY(0)}}
 @media(max-width:767px){:global(.ym-admin-table) .detailRow{display:block;padding:0 0 14px}:global(.ym-admin-table) .detailCell{display:block;width:100%;font-weight:400!important}.detailPanel{padding:13px!important}.actions{gap:7px}}
 @media(prefers-reduced-motion:reduce){.detailPanel{animation:none}}
+:global(.ym-admin-invite).inviteForm{grid-template-columns:minmax(150px,1fr) minmax(190px,1.25fr) 85px 115px minmax(140px,1fr) auto}
+.memberCell span{display:block;overflow-wrap:anywhere}
+.memberName{display:block;font-size:15px;margin-bottom:4px}
+.memberEmail{font-size:12px;color:#aaaab7}
+.nameLink{border:0;background:transparent;color:#ff86a6;font-size:11px;font-weight:650;display:block;margin-top:6px;cursor:pointer;padding:0;text-align:left}
+.termSummary{display:grid;gap:5px;margin-top:8px}
+.termSummary small,.hint{font-size:11px;color:#b2b3c0}
+.termBadge{display:inline-flex;align-items:center;width:fit-content;font-size:10px;font-weight:750;border-radius:99px;padding:5px 8px;color:#8de9b9;background:#14372e;border:1px solid #2c6048}
+.termBadge[data-tone=trial]{background:#392e16;color:#ffdf8b;border-color:#695727}
+.termBadge[data-tone=expired]{background:#3e1e2a;color:#ff9bb2;border-color:#70404e}
+.termButton{background:#292b35;color:#f3f3f8;border:1px solid #4b4d5a;border-radius:8px;padding:8px 10px;cursor:pointer;white-space:nowrap}
+.termButton:hover{background:#3a3c48}.termButton:disabled,.nameLink:disabled{opacity:.5;cursor:not-allowed}
+.membershipGrid{display:grid;grid-template-columns:1fr 1.4fr;gap:12px;align-items:start}
+.termCard{display:grid;gap:9px;background:#1c1e28;border:1px solid #3a3b47;border-radius:12px;padding:15px;min-width:0}
+.termCard h4{margin:0;font-size:15px}.termCard label{font-size:12px;font-weight:650}
+.termCard p{overflow-wrap:anywhere}
+:global(.ym-admin-table) .termCard .nameInput{width:100%;max-width:none!important}
+.termCard>button{justify-self:start}
+@media(max-width:1100px){:global(.ym-admin-invite).inviteForm{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:767px){:global(.ym-admin-invite).inviteForm{grid-template-columns:repeat(2,minmax(0,1fr))!important}:global(.ym-admin-invite).inviteForm>label:nth-child(-n+2){grid-column:1/-1}.membershipGrid{grid-template-columns:1fr}.termBadge{white-space:normal}}
+:global(.ym-admin-invite).inviteForm select{width:100%;min-height:44px;padding:11px 12px;background:#0e1018;border:1px solid #3a3b49;border-radius:10px;color:#fff;font:inherit}

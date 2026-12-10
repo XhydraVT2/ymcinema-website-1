@@ -8,7 +8,7 @@ export async function GET() {
     const ctx = await getYmAdmin();
     if (!ctx) return NextResponse.json({ error:'Forbidden' },{status:403,headers:noStore});
     const {data, error}=await ctx.admin.from('ymcinema_memberships')
-      .select('user_id,role,status,max_devices,max_streams,expires_at,created_at').order('created_at',{ascending:false});
+      .select('user_id,role,status,max_devices,max_streams,expires_at,created_at,admin_display_name,access_plan').order('created_at',{ascending:false});
     if (error) throw error;
     // Don't expose passwords or auth provider details; only needed emails.
     const {data:users, error:listError}=await ctx.admin.auth.admin.listUsers({page:1,perPage:200});
