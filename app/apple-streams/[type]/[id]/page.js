@@ -2,6 +2,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { notFound } from "next/navigation";
 import { tmdb, IMG } from "../../../../lib/tmdb";
+import { castingPreviewEnabled } from "../../../../lib/casting-preview.mjs";
 import TestStreamPlayer from "../../../../components/TestStreamPlayer";
 
 export const dynamic = "force-dynamic";
@@ -29,7 +30,7 @@ export default async function Page({ params }) {
           <h1>{details.title || details.name || "Title"}</h1>
           <p>Dedicated HLS / MP4 Watch options for Safari, iPhone, and iPad. Your original More Streams sources remain separate.</p>
         </header>
-        <TestStreamPlayer id={id} type={type} seasons={seasons} sourceEndpoint="/api/apple-streams" />
+        <TestStreamPlayer id={id} type={type} seasons={seasons} sourceEndpoint="/api/apple-streams" castingPreview={castingPreviewEnabled(process.env)} />
         <p className="test-stream-help" style={{marginTop:16}}>
           For the best playback experience, try an HLS option first. Availability depends on the source and device.
         </p>

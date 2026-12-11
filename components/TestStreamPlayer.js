@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import YmCastPreview from "./YmCastPreview";
 import { useYmPlaybackGate } from "../lib/ym-auth/useYmPlaybackGate";
 import { prefersNativeHls, playbackDiagnostic } from "../lib/live-tv-playback.mjs";
 
@@ -142,6 +143,7 @@ export default function TestStreamPlayer({
   type = "movie",
   seasons = [],
   sourceEndpoint = "/api/test-stream",
+  castingPreview = false,
 }) {
   const videoRef = useRef(null);
 
@@ -1948,6 +1950,12 @@ export default function TestStreamPlayer({
                 : "Try Apple video controls"}
             </button>
           </div>
+        )}
+
+        {castingPreview && selected >= 0 && options[selected] && !error && (
+          <YmCastPreview key={`${type}:${id}:${season}:${episode}:${selected}`}
+            videoRef={videoRef} source={options[selected]} apple={applePlayback}
+            authorize={playbackGate.begin} />
         )}
 
         {subtitleError && (
