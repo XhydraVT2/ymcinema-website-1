@@ -4,6 +4,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { createYmBrowserClient } from '../lib/ym-auth/client';
 import { registerYmBrowserAtSignIn, ymDeviceDenialMessage } from '../lib/ym-auth/browser-device';
+import { isTvActivationLogin } from '../lib/ym-auth/tv-login.mjs';
 
 export default function YmLoginForm() {
   const router = useRouter();
@@ -17,6 +18,8 @@ export default function YmLoginForm() {
   const [canManageDevices, setCanManageDevices] = useState(false);
   const nextParam = params.get('next');
   const next = nextParam?.startsWith('/') && !nextParam.startsWith('//') && !nextParam.includes('\\') ? nextParam : '/';
+
+  const activationOnly = isTvActivationLogin(next);
 
   async function submit(event) {
     event.preventDefault();
@@ -37,7 +40,9 @@ export default function YmLoginForm() {
           // The password may be valid even on a forbidden second browser.
           // Validate/register the browser before navigating into the website.
           try {
-            await registerYmBrowserAtSignIn(data.user.id);
+            // A QR approval is account management, not a browser viewing session.
+            // The TV approval RPC registers the TV itself and enforces its slot.
+            if (!activationOnly) await registerYmBrowserAtSignIn(data.user.id);
             router.replace(next);
             router.refresh();
           } catch (deviceError) {
@@ -71,14 +76,14 @@ export default function YmLoginForm() {
       </section>
       <section className="ym-login-panel ym-auth-panel">
         <div className="ym-auth-brand"><b>YM</b>CINEMA</div>
-        <div className="ym-auth-kicker">INVITATION-ONLY ACCESS</div>
-        <h2>{reset ? 'Reset your password' : 'Welcome back.'}</h2>
-        <p>{reset ? 'Enter the email address linked to your invitation.' : 'Sign in to continue your cinematic experience.'}</p>
+        <div className="ym-auth-kicker">{activationOnly ? 'TV ACTIVATION ONLY' : 'INVITATION-ONLY ACCESS'}</div>
+        <h2>{reset ? 'Reset your password' : activationOnly ? 'Activate your TV' : 'Welcome back.'}</h2>
+        <p>{reset ? 'Enter the email address linked to your invitation.' : activationOnly ? 'Sign in to approve your TV. This browser will not use a new device slot.' : 'Sign in to continue your cinematic experience.'}</p>
         <form className="ym-auth-form" onSubmit={submit}>
           <label htmlFor="ym-login-email">Email address</label>
           <input id="ym-login-email" type="email" required autoComplete="email" value={email} onChange={event=>setEmail(event.target.value)} placeholder="you@example.com"/>
           {!reset && <><label htmlFor="ym-login-password">Password</label><input id="ym-login-password" type="password" required autoComplete="current-password" value={password} onChange={event=>setPassword(event.target.value)} placeholder="Your password" /></>}
-          <button className="ym-auth-primary" disabled={pending} type="submit">{pending ? 'Please wait…' : reset ? 'Send reset email' : 'Sign In'} <span aria-hidden="true">↗</span></button>
+          <button className="ym-auth-primary" disabled={pending} type="submit">{pending ? 'Please wait…' : reset ? 'Send reset email' : activationOnly ? 'Continue to TV activation' : 'Sign In'} <span aria-hidden="true">↗</span></button>
         </form>
         {deviceDenied ? <div className="ym-auth-device-denied" role="alert">
           <span className="ym-auth-device-denied-symbol" aria-hidden="true">✕</span>
