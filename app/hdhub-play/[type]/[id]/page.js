@@ -40,6 +40,7 @@ export default async function Page({params,searchParams}) {
         <TestStreamPlayer key={provider.id} id={id} type={type} seasons={seasons} sourceEndpoint="/api/hdhub-streams"
           hdhubTrial trialProvider={provider.id} trialProviderLabel={provider.label} trialProviderChoices={providerChoices} fallbackEnabled={process.env.ENABLE_TEST_STREAM !== "false"} initialSeasonNumber={typeof query.season === "string" ? query.season : null}
           initialEpisodeNumber={typeof query.episode === "string" ? query.episode : null}
+          safariMkvTrial={process.env.YM_SAFARI_MKV_TRIAL_ENABLED === "true"}
           castingPreview={castingPreviewEnabled(process.env,admin)} />
       </div>
     </main>

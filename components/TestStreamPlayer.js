@@ -152,6 +152,7 @@ export default function TestStreamPlayer({
   initialSeasonNumber = null,
   initialEpisodeNumber = null,
   fallbackEnabled = true,
+  safariMkvTrial = false,
 }) {
   const videoRef = useRef(null);
   const smartRunRef = useRef(null);
@@ -558,6 +559,8 @@ export default function TestStreamPlayer({
     if (!video || selected < 0 || !options[selected]) return;
 
     const item = options[selected];
+    const useMkvTrial = safariMkvTrial && hdhubTrial && applePlayback && item.format === "MKV";
+    let mkvSession = null;
 
     let autoplayRequested = hdhubTrial || !applePlayback;
     let autoplayBlocked = false;
@@ -571,6 +574,7 @@ export default function TestStreamPlayer({
       autoplayRequested = false;
 
       window.clearTimeout(startupTimer);
+      mkvSession?.stop();
       video.pause();
 
       if (hlsRef.current) {
@@ -815,8 +819,8 @@ export default function TestStreamPlayer({
       video.addEventListener("playing", onTrialPlaying);
       const run = smartRunRef.current;
       const remaining = run ? Math.max(1, run.deadline - Date.now()) : SMART_STARTUP_MS;
-      startupTimer = window.setTimeout(() => failSource(`${trialProviderLabel} could not start within the trial timeout.`),
-        Math.min(SMART_STARTUP_MS, remaining));
+      startupTimer = window.setTimeout(() => failSource(useMkvTrial ? "MKV trial: no playable video within 35 seconds." : `${trialProviderLabel} could not start within the trial timeout.`),
+        useMkvTrial ? 35000 : Math.min(SMART_STARTUP_MS, remaining));
     }
     video.addEventListener("loadedmetadata", onMetadataReady);
 
@@ -845,6 +849,16 @@ export default function TestStreamPlayer({
 
     async function load() {
       try {
+        if (useMkvTrial) {
+          setMessage("MKV trial: loading experimental browser remuxer…");
+          const { startMkvRemux } = await import("../lib/safari-mkv-remux.mjs");
+          if (cancelled || failed) return;
+          mkvSession = startMkvRemux(video, item.url, {
+            onStatus: value => { if (!cancelled && !failed) setMessage(value); },
+            onError: failSource,
+          });
+          return;
+        }
         const isHls =
           item.format === "HLS" ||
           /\.m3u8(?:[?#]|$)/i.test(item.url);
@@ -936,6 +950,7 @@ export default function TestStreamPlayer({
 
     return () => {
       cancelled = true;
+      mkvSession?.stop();
 
       window.clearTimeout(startupTimer);
 
@@ -977,7 +992,7 @@ export default function TestStreamPlayer({
       video.removeAttribute("src");
       video.load();
     };
-  }, [selected, options, applePlayback, sourceEndpoint, type, hdhubTrial, trialProviderLabel]);
+  }, [selected, options, applePlayback, sourceEndpoint, type, hdhubTrial, trialProviderLabel, safariMkvTrial]);
 
   async function chooseWatch(index) {
     if (hdhubTrial && checkingSmart) return;
@@ -992,7 +1007,7 @@ export default function TestStreamPlayer({
 
     const requested = options[index];
 
-    if (applePlayback && requested?.format === "MKV") {
+    if (applePlayback && requested?.format === "MKV" && !(hdhubTrial && safariMkvTrial)) {
       setError(
         "This MKV Watch option isn't supported by Safari/iPhone. Try an HLS or compatible MP4 source; the provider must convert MKV to an Apple-supported format."
       );
@@ -2108,9 +2123,9 @@ export default function TestStreamPlayer({
             }}
           >
             <span>
-              Apple playback · HLS/MP4 sources recommended. Some MKV
-              or unrecognized sources require conversion by the
-              provider.
+              {safariMkvTrial && hdhubTrial && options[selected]?.format === "MKV"
+                ? "MKV experiment · original media copied into MP4 fragments. Seeking is limited to buffered video; embedded subtitles and casting are not supported by this trial."
+                : "Apple playback · HLS/MP4 sources recommended."}
             </span>
 
             <button
@@ -2135,7 +2150,7 @@ export default function TestStreamPlayer({
           </div>
         )}
 
-        {castingPreview && selected >= 0 && options[selected] && !error && (
+        {castingPreview && selected >= 0 && options[selected] && !error && !(applePlayback && hdhubTrial && safariMkvTrial && options[selected].format === "MKV") && (
           <YmCastPreview key={`${type}:${id}:${season}:${episode}:${selected}`}
             videoRef={videoRef} source={options[selected]} apple={applePlayback}
             authorize={playbackGate.begin} />
@@ -2256,9 +2271,7 @@ export default function TestStreamPlayer({
 
         {applePlayback && (
           <p className="test-stream-help">
-            On iPhone, iPad, or Safari, try HLS or MP4 first. MKV
-            may require a compatible version from the source
-            provider.
+            {hdhubTrial && safariMkvTrial ? "MKV experiment: select an MKV Watch option in an individual provider tab to test browser playback." : "On iPhone, iPad, or Safari, try HLS or MP4 first. MKV may require a compatible version from the source provider."}
           </p>
         )}
 
@@ -2288,7 +2301,7 @@ export default function TestStreamPlayer({
                     ? " · Apple-friendly format"
                     : ""}
                   {applePlayback && item.format === "MKV"
-                    ? " · Unsupported on iPhone"
+                    ? (hdhubTrial && safariMkvTrial ? " · MKV experiment" : " · Unsupported on iPhone")
                     : ""}
                 </small>
               </span>
