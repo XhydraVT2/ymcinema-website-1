@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { Input, MATROSKA, BlobSource } from "mediabunny";
-import { selectMediaSource, mp4Mime, prepareMkvCopy, nearestBufferedTime, mkvFailureMessage } from "../lib/safari-mkv-remux.mjs";
+import { selectMediaSource, mp4Mime, prepareMkvCopy, nearestBufferedTime, mkvFailureMessage, MKV_REQUEST_INIT } from "../lib/safari-mkv-remux.mjs";
 
 test("ManagedMediaSource wins when available", () => {
   class MSE { static isTypeSupported() { return true; } }
@@ -65,4 +65,10 @@ test("generated H.264/AAC MKV remuxes with both tracks and unchanged codec ident
  assert.match(mkvFailureMessage(err,{stage:"track metadata",http:206,range:"206-hidden"}),/Content-Range unavailable/);
  assert.match(mkvFailureMessage(err,{stage:"media source attachment",http:206}),/media source attachment/);
  assert.doesNotMatch(mkvFailureMessage(err,{stage:"fragment append"}),/SECRET|private.example/);
+});
+
+test("MKV requests use the browser's own referrer policy, without third-party credentials", () => {
+  assert.deepEqual(MKV_REQUEST_INIT,{credentials:"omit",referrerPolicy:"strict-origin-when-cross-origin"});
+  assert.equal("referrer" in MKV_REQUEST_INIT,false);
+  assert.equal("headers" in MKV_REQUEST_INIT,false);
 });
