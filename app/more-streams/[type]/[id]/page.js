@@ -6,8 +6,9 @@ import TestStreamPlayer from "../../../../components/TestStreamPlayer";
 
 export const dynamic = "force-dynamic";
 
-export default async function Page({ params }) {
+export default async function Page({ params, searchParams }) {
   const { type, id } = await params;
+  const query = await searchParams || {};
   if (process.env.ENABLE_TEST_STREAM === "false" || !["movie", "tv"].includes(type) || !/^[1-9]\d{0,8}$/.test(id)) notFound();
   let details;
   try { details = await tmdb(`/${type}/${id}`); } catch { notFound(); }
@@ -34,7 +35,7 @@ export default async function Page({ params }) {
           </Link>
           <p style={{fontSize:12, opacity:.72, marginTop:8}}>Dedicated HLS / MP4 streaming options</p>
         </header>
-        <TestStreamPlayer id={id} type={type} seasons={seasons}/>
+        <TestStreamPlayer id={id} type={type} seasons={seasons} initialSeasonNumber={typeof query.season === "string" ? query.season : null} initialEpisodeNumber={typeof query.episode === "string" ? query.episode : null}/>
       </div>
     </main>
   );

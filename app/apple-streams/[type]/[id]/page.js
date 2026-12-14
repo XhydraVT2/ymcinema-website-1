@@ -8,8 +8,9 @@ import TestStreamPlayer from "../../../../components/TestStreamPlayer";
 
 export const dynamic = "force-dynamic";
 
-export default async function Page({ params }) {
+export default async function Page({ params, searchParams }) {
   const { type, id } = await params;
+  const query = await searchParams || {};
   if (process.env.ENABLE_TEST_STREAM === "false" || !["movie", "tv"].includes(type) || !/^[1-9]\d{0,8}$/.test(id)) notFound();
 
   let details;
@@ -35,7 +36,7 @@ export default async function Page({ params }) {
           <h1>{details.title || details.name || "Title"}</h1>
           <p>Dedicated HLS / MP4 Watch options for Safari, iPhone, and iPad. Your original More Streams sources remain separate.</p>
         </header>
-        <TestStreamPlayer id={id} type={type} seasons={seasons} sourceEndpoint="/api/apple-streams" castingPreview={showCast} />
+        <TestStreamPlayer id={id} type={type} seasons={seasons} initialSeasonNumber={typeof query.season === "string" ? query.season : null} initialEpisodeNumber={typeof query.episode === "string" ? query.episode : null} sourceEndpoint="/api/apple-streams" castingPreview={showCast} />
         <p className="test-stream-help" style={{marginTop:16}}>
           For the best playback experience, try an HLS option first. Availability depends on the source and device.
         </p>

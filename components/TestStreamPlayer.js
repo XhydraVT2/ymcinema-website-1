@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import YmCastPreview from "./YmCastPreview";
 import { useYmPlaybackGate } from "../lib/ym-auth/useYmPlaybackGate";
 import { prefersNativeHls, playbackDiagnostic } from "../lib/live-tv-playback.mjs";
+import { smartCandidateOrder, createSmartRun, nextSmartIndex, SMART_STARTUP_MS, episodeSelection } from "../lib/hdhub-smart.mjs";
 
 function trackName(track, index, kind) {
   const name = String(track?.name || track?.label || "").trim();
@@ -144,11 +145,25 @@ export default function TestStreamPlayer({
   seasons = [],
   sourceEndpoint = "/api/test-stream",
   castingPreview = false,
+  hdhubTrial = false,
+  initialSeasonNumber = null,
+  initialEpisodeNumber = null,
+  fallbackEnabled = true,
 }) {
   const videoRef = useRef(null);
+  const smartRunRef = useRef(null);
+  const autoAttemptRef = useRef(false);
+  const trialFailureRef = useRef(null);
+  const requestGeneration = useRef(0);
+  const [checkingSmart, setCheckingSmart] = useState(false);
+  const [smartStatus, setSmartStatus] = useState("");
 
   const playbackGate = useYmPlaybackGate(() => {
     videoRef.current?.pause();
+    smartRunRef.current = null;
+    requestGeneration.current++;
+    setCheckingSmart(false);
+    setSmartStatus("");
     setSelected(-1);
     setError(
       "Your viewing session expired or your device was revoked. Open My Account to restore access."
@@ -194,13 +209,10 @@ export default function TestStreamPlayer({
     setApplePlayback(usesApplePlayback());
   }, []);
 
-  const initialSeason =
-    seasons.find((s) => s.number === 1) ??
-    seasons.find((s) => s.number > 0) ??
-    seasons[0];
+  const initialSelection = episodeSelection(seasons, initialSeasonNumber, initialEpisodeNumber);
 
-  const [season, setSeason] = useState(initialSeason?.number ?? 1);
-  const [episode, setEpisode] = useState(1);
+  const [season, setSeason] = useState(initialSelection.season);
+  const [episode, setEpisode] = useState(initialSelection.episode);
 
   const activeSeason = seasons.find((s) => s.number === season);
   const episodeCount = Math.max(1, activeSeason?.count || 1);
@@ -215,6 +227,15 @@ export default function TestStreamPlayer({
   useEffect(() => {
     const controller = new AbortController();
 
+    if (hdhubTrial) {
+      requestGeneration.current++;
+      smartRunRef.current = null;
+      autoAttemptRef.current = false;
+      trialFailureRef.current = null;
+      playbackGate.end();
+      setCheckingSmart(false);
+      setSmartStatus("");
+    }
     setLoading(true);
     setError("");
     setMessage("");
@@ -254,7 +275,7 @@ export default function TestStreamPlayer({
         }
 
         console.log("[YMCINEMA Streams] HTTP:", response.status);
-        console.log("[YMCINEMA Streams] Response:", data);
+        if (!hdhubTrial) console.log("[YMCINEMA Streams] Response:", data);
 
         if (!response.ok) {
           throw new Error(
@@ -307,7 +328,7 @@ export default function TestStreamPlayer({
           err.name !== "AbortError" &&
           !controller.signal.aborted
         ) {
-          console.error("[YMCINEMA Streams] Loading failed:", err);
+          if (!hdhubTrial) console.error("[YMCINEMA Streams] Loading failed:", err);
           setError(err.message || "Unable to load sources");
         }
       })
@@ -317,8 +338,84 @@ export default function TestStreamPlayer({
         }
       });
 
-    return () => controller.abort();
-  }, [id, type, season, episode, sourceEndpoint]);
+    return () => {
+      controller.abort();
+      if (hdhubTrial) {
+        requestGeneration.current++;
+        smartRunRef.current = null;
+      }
+    };
+  }, [id, type, season, episode, sourceEndpoint, hdhubTrial]);
+
+  async function beginSmartPlay() {
+    if (!hdhubTrial || checkingSmart || loading || selected >= 0) return;
+    const order = smartCandidateOrder(options, applePlayback);
+    if (!order.length) {
+      setSmartStatus(applePlayback ? "No browser-compatible HDHub candidates. Try Apple Streams." : "No playable HDHub candidates.");
+      return;
+    }
+    autoAttemptRef.current = true;
+    const generation = requestGeneration.current;
+    setError("");
+    setCheckingSmart(true);
+    setSmartStatus("Checking viewing access…");
+    const run = createSmartRun(order);
+    smartRunRef.current = run;
+    const permission = await playbackGate.begin();
+    if (generation !== requestGeneration.current || smartRunRef.current !== run) return;
+    setCheckingSmart(false);
+    if (!permission.ok) {
+      smartRunRef.current = null;
+      setSmartStatus("");
+      setError(permission.error);
+      return;
+    }
+    // The startup budget starts after authorization, not during account checks.
+    const readyRun = createSmartRun(order);
+    readyRun.pending = false;
+    smartRunRef.current = readyRun;
+    setSmartStatus("Trying the best compatible source…");
+    setSelected(readyRun.index);
+  }
+
+  useEffect(() => {
+    if (hdhubTrial && !loading && options.length && selected < 0 && !autoAttemptRef.current) {
+      autoAttemptRef.current = true;
+      void beginSmartPlay();
+    }
+  }, [hdhubTrial, loading, options, applePlayback, selected]);
+
+  function restartSmartPlay() {
+    if (loading || checkingSmart || !options.length) return;
+    if (selected < 0) {
+      void beginSmartPlay();
+      return;
+    }
+    // Stop the old attempt first; the automatic effect starts a fresh run
+    // only after the selected player's cleanup has completed.
+    smartRunRef.current = null;
+    trialFailureRef.current = null;
+    autoAttemptRef.current = false;
+    setSmartStatus("");
+    setError("");
+    setSelected(-1);
+  }
+
+  function onTrialFailure(reason, index) {
+    const run = smartRunRef.current;
+    const next = nextSmartIndex(run,index);
+    if (next !== null) {
+      setError("");
+      setSmartStatus("Trying another compatible source…");
+      setSelected(next);
+      return;
+    }
+    smartRunRef.current = null;
+    setSmartStatus("");
+    setSelected(-1);
+    setError(reason + " Use a Watch option or switch to your existing streams.");
+    playbackGate.end();
+  }
 
   useEffect(() => {
     if (selected < 0) {
@@ -458,7 +555,8 @@ export default function TestStreamPlayer({
 
     const item = options[selected];
 
-    let autoplayRequested = !applePlayback;
+    let autoplayRequested = hdhubTrial || !applePlayback;
+    let autoplayBlocked = false;
     let startupTimer = null;
     let failed = false;
 
@@ -480,8 +578,11 @@ export default function TestStreamPlayer({
       video.load();
 
       setPlaying(false);
-      setError(reason);
-      playbackGate.end();
+      if (hdhubTrial) onTrialFailure(reason, selected);
+      else {
+        setError(reason);
+        playbackGate.end();
+      }
     }
 
     let autoplayPending = false;
@@ -518,6 +619,11 @@ export default function TestStreamPlayer({
 
               if (err?.name === "NotAllowedError") {
                 autoplayRequested = false;
+                autoplayBlocked = true;
+                if (hdhubTrial && video.readyState >= 2) {
+                  window.clearTimeout(startupTimer);
+                  setSmartStatus("");
+                }
 
                 setMessage(
                   "Your browser blocked automatic playback. Press Play to start."
@@ -533,6 +639,11 @@ export default function TestStreamPlayer({
 
         if (!cancelled && err?.name === "NotAllowedError") {
           autoplayRequested = false;
+          autoplayBlocked = true;
+          if (hdhubTrial && video.readyState >= 2) {
+            window.clearTimeout(startupTimer);
+            setSmartStatus("");
+          }
 
           setMessage(
             "Your browser blocked automatic playback. Press Play to start."
@@ -542,7 +653,7 @@ export default function TestStreamPlayer({
     }
 
     setMessage(
-      applePlayback
+      applePlayback && !hdhubTrial
         ? "On Apple devices, tap Play after selecting a compatible stream."
         : ""
     );
@@ -673,12 +784,36 @@ export default function TestStreamPlayer({
     }
 
     function onMetadataReady() {
-      window.clearTimeout(startupTimer);
-      startupTimer = null;
-
-      if (applePlayback) setMessage("");
+      if (!hdhubTrial) {
+        window.clearTimeout(startupTimer);
+        startupTimer = null;
+        if (applePlayback) setMessage("");
+      }
     }
 
+    function onTrialCanPlay() {
+      if (hdhubTrial && autoplayBlocked) {
+        window.clearTimeout(startupTimer);
+        setSmartStatus("");
+      }
+    }
+    function onTrialPlaying() {
+      if (!hdhubTrial) return;
+      window.clearTimeout(startupTimer);
+      const run = smartRunRef.current;
+      if (run?.index === selected) run.started = true;
+      setSmartStatus("");
+      setMessage("");
+    }
+    if (hdhubTrial) {
+      trialFailureRef.current = failSource;
+      video.addEventListener("canplay", onTrialCanPlay);
+      video.addEventListener("playing", onTrialPlaying);
+      const run = smartRunRef.current;
+      const remaining = run ? Math.max(1, run.deadline - Date.now()) : SMART_STARTUP_MS;
+      startupTimer = window.setTimeout(() => failSource("HDHub could not start within the trial timeout."),
+        Math.min(SMART_STARTUP_MS, remaining));
+    }
     video.addEventListener("loadedmetadata", onMetadataReady);
 
     const trackEvents = ["loadedmetadata", "loadeddata"];
@@ -715,7 +850,7 @@ export default function TestStreamPlayer({
         // or the native playback path on iPhone, iPad, and Safari.
         const appleMoviePage = sourceEndpoint === "/api/apple-streams" && type === "movie";
         const nativeSupported = isHls && Boolean(video.canPlayType("application/vnd.apple.mpegurl"));
-        const preferNative = !appleMoviePage || prefersNativeHls(navigator);
+        const preferNative = hdhubTrial ? prefersNativeHls(navigator) : !appleMoviePage || prefersNativeHls(navigator);
         function loadNative() {
           video.src = item.url;
           video.load();
@@ -730,14 +865,14 @@ export default function TestStreamPlayer({
             ({ default: Hls } = await import("hls.js"));
           } catch (error) {
             if (cancelled) return;
-            if (appleMoviePage && nativeSupported) return loadNative();
+            if ((appleMoviePage || hdhubTrial) && nativeSupported) return loadNative();
             throw error;
           }
 
           if (cancelled) return;
 
           if (!Hls.isSupported()) {
-            if (appleMoviePage && nativeSupported) return loadNative();
+            if ((appleMoviePage || hdhubTrial) && nativeSupported) return loadNative();
             failSource("This browser cannot play this HLS stream.");
             return;
           }
@@ -777,7 +912,7 @@ export default function TestStreamPlayer({
           startSelectedStream();
         }
 
-        if (applePlayback && !failed && !cancelled) {
+        if (applePlayback && !hdhubTrial && !failed && !cancelled) {
           startupTimer = window.setTimeout(() => {
             if (!cancelled && !failed && video.readyState < 1) {
               failSource(
@@ -800,6 +935,11 @@ export default function TestStreamPlayer({
 
       window.clearTimeout(startupTimer);
 
+      if (hdhubTrial) {
+        if (trialFailureRef.current === failSource) trialFailureRef.current = null;
+        video.removeEventListener("canplay", onTrialCanPlay);
+        video.removeEventListener("playing", onTrialPlaying);
+      }
       video.removeEventListener("loadedmetadata", onMetadataReady);
 
       trackEvents.forEach((event) =>
@@ -833,9 +973,17 @@ export default function TestStreamPlayer({
       video.removeAttribute("src");
       video.load();
     };
-  }, [selected, options, applePlayback, sourceEndpoint, type]);
+  }, [selected, options, applePlayback, sourceEndpoint, type, hdhubTrial]);
 
   async function chooseWatch(index) {
+    if (hdhubTrial && checkingSmart) return;
+    if (hdhubTrial) {
+      // Explicit source choice cancels startup-only automatic switching.
+      smartRunRef.current = null;
+      setSmartStatus("");
+      autoAttemptRef.current = true;
+    }
+    const generation = requestGeneration.current;
     setError("");
 
     const requested = options[index];
@@ -849,6 +997,7 @@ export default function TestStreamPlayer({
 
     const permission = await playbackGate.begin();
 
+    if (hdhubTrial && generation !== requestGeneration.current) return;
     if (!permission.ok) {
       setError(
         permission.error +
@@ -1018,6 +1167,8 @@ export default function TestStreamPlayer({
           setMessage(
             "Tap Play to start video. Your browser blocked automatic playback with sound."
           );
+        } else if (hdhubTrial) {
+          trialFailureRef.current?.("This HDHub stream could not play on your browser.");
         } else {
           setError(
             "This Watch option couldn't play on your browser. Try a compatible HLS/MP4 source."
@@ -1152,6 +1303,10 @@ export default function TestStreamPlayer({
 
   function onVideoError() {
     if (selected < 0) return;
+    if (hdhubTrial) {
+      trialFailureRef.current?.("This HDHub stream could not play on your browser.");
+      return;
+    }
 
     const code = videoRef.current?.error?.code;
 
@@ -1405,8 +1560,11 @@ export default function TestStreamPlayer({
           {selected < 0 && (
             <div className="test-stream-idle">
               <span className="test-stream-idle-icon">▶</span>
-              <h2>Choose a stream</h2>
-              <p>Select a Watch option to start watching.</p>
+              <h2>{hdhubTrial ? loading || checkingSmart ? "Preparing your stream" : "Ready to watch" : "Choose a stream"}</h2>
+              <p>{hdhubTrial ? smartStatus || (loading ? "Finding HDHub sources…" : "Try automatic playback or a Watch option.") : "Select a Watch option to start watching."}</p>
+              {hdhubTrial && !loading && !checkingSmart && options.length > 0 && (
+                <button type="button" className="btn primary" onClick={beginSmartPlay}>▶ Smart Play</button>
+              )}
             </div>
           )}
 
@@ -1418,7 +1576,7 @@ export default function TestStreamPlayer({
                 : "test-stream-video"
             }
             playsInline
-            autoPlay={!applePlayback}
+            autoPlay={hdhubTrial || !applePlayback}
             controls={applePlayback && nativePlayer}
             preload="metadata"
             onError={onVideoError}
@@ -1973,13 +2131,27 @@ export default function TestStreamPlayer({
         {message && !error && (
           <p className="test-stream-help">{message}</p>
         )}
+        {hdhubTrial && smartStatus && selected >= 0 && !error && (
+          <p className="test-stream-help" role="status">{smartStatus}</p>
+        )}
+        {hdhubTrial && (
+          <div style={{display:"flex",gap:10,flexWrap:"wrap",marginTop:14}}>
+            {fallbackEnabled && <a className="btn glass" href={`/apple-streams/${type}/${id}${type === "tv" ? `?season=${season}&episode=${episode}` : ""}`}>Apple Streams</a>}
+            {fallbackEnabled && <a className="btn glass" href={`/more-streams/${type}/${id}${type === "tv" ? `?season=${season}&episode=${episode}` : ""}`}>More Streams</a>}
+            <a className="btn glass" href={`/watch/${type}/${id}${type === "tv" ? `?season=${season}&episode=${episode}` : ""}`}>Original Play</a>
+          </div>
+        )}
       </div>
 
       <aside className="test-stream-aside">
         <div className="test-stream-sources-heading">
           <small>YMCINEMA</small>
           <h2>Available streams</h2>
-          <p>Select a Watch option.</p>
+          <p>{hdhubTrial ? "Automatic startup, or choose a Watch option manually." : "Select a Watch option."}</p>
+          {hdhubTrial && selected >= 0 && (
+            <button type="button" className="btn primary" onClick={restartSmartPlay}
+              disabled={checkingSmart || loading} style={{marginTop:12}}>▶ Smart Play</button>
+          )}
         </div>
 
         {type === "tv" && seasons.length > 0 && (
@@ -2071,6 +2243,7 @@ export default function TestStreamPlayer({
               type="button"
               key={`${i}-${item.url}`}
               onClick={() => chooseWatch(i)}
+              disabled={hdhubTrial && checkingSmart}
               className={`test-stream-source ${
                 selected === i ? "is-selected" : ""
               }`}
