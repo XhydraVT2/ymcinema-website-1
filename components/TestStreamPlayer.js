@@ -146,6 +146,9 @@ export default function TestStreamPlayer({
   sourceEndpoint = "/api/test-stream",
   castingPreview = false,
   hdhubTrial = false,
+  trialProvider = "hdhub",
+  trialProviderLabel = "HDHub",
+  trialProviderChoices = [],
   initialSeasonNumber = null,
   initialEpisodeNumber = null,
   fallbackEnabled = true,
@@ -253,6 +256,7 @@ export default function TestStreamPlayer({
       query.set("episode", String(episode));
     }
 
+    if (hdhubTrial && trialProvider !== "hdhub") query.set("provider", trialProvider);
     const requestUrl = `${sourceEndpoint}?${query.toString()}`;
 
     console.log("[YMCINEMA Streams] Request:", requestUrl);
@@ -345,13 +349,13 @@ export default function TestStreamPlayer({
         smartRunRef.current = null;
       }
     };
-  }, [id, type, season, episode, sourceEndpoint, hdhubTrial]);
+  }, [id, type, season, episode, sourceEndpoint, hdhubTrial, trialProvider]);
 
   async function beginSmartPlay() {
     if (!hdhubTrial || checkingSmart || loading || selected >= 0) return;
-    const order = smartCandidateOrder(options, applePlayback);
+    const order = smartCandidateOrder(options, applePlayback || trialProvider === "apple-auto", trialProvider === "apple-auto");
     if (!order.length) {
-      setSmartStatus(applePlayback ? "No browser-compatible HDHub candidates. Try Apple Streams." : "No playable HDHub candidates.");
+      setSmartStatus(applePlayback ? `No browser-compatible ${trialProviderLabel} candidates. Try Apple Streams or another trial provider.` : `No playable ${trialProviderLabel} candidates.`);
       return;
     }
     autoAttemptRef.current = true;
@@ -811,7 +815,7 @@ export default function TestStreamPlayer({
       video.addEventListener("playing", onTrialPlaying);
       const run = smartRunRef.current;
       const remaining = run ? Math.max(1, run.deadline - Date.now()) : SMART_STARTUP_MS;
-      startupTimer = window.setTimeout(() => failSource("HDHub could not start within the trial timeout."),
+      startupTimer = window.setTimeout(() => failSource(`${trialProviderLabel} could not start within the trial timeout.`),
         Math.min(SMART_STARTUP_MS, remaining));
     }
     video.addEventListener("loadedmetadata", onMetadataReady);
@@ -973,7 +977,7 @@ export default function TestStreamPlayer({
       video.removeAttribute("src");
       video.load();
     };
-  }, [selected, options, applePlayback, sourceEndpoint, type, hdhubTrial]);
+  }, [selected, options, applePlayback, sourceEndpoint, type, hdhubTrial, trialProviderLabel]);
 
   async function chooseWatch(index) {
     if (hdhubTrial && checkingSmart) return;
@@ -1168,7 +1172,7 @@ export default function TestStreamPlayer({
             "Tap Play to start video. Your browser blocked automatic playback with sound."
           );
         } else if (hdhubTrial) {
-          trialFailureRef.current?.("This HDHub stream could not play on your browser.");
+          trialFailureRef.current?.(`This ${trialProviderLabel} stream could not play on your browser.`);
         } else {
           setError(
             "This Watch option couldn't play on your browser. Try a compatible HLS/MP4 source."
@@ -1304,7 +1308,7 @@ export default function TestStreamPlayer({
   function onVideoError() {
     if (selected < 0) return;
     if (hdhubTrial) {
-      trialFailureRef.current?.("This HDHub stream could not play on your browser.");
+      trialFailureRef.current?.(`This ${trialProviderLabel} stream could not play on your browser.`);
       return;
     }
 
@@ -1539,6 +1543,27 @@ export default function TestStreamPlayer({
       aria-label="More streaming options"
     >
       <div className="test-stream-main">
+        {hdhubTrial && trialProviderChoices.length > 1 && (
+          <nav aria-label="Test a streaming provider" style={{display:"flex",gap:10,flexWrap:"wrap",marginBottom:16}}>
+            {trialProviderChoices.map(({id:providerId,label}) => {
+              const params = new URLSearchParams();
+              // Always make the chosen provider explicit; otherwise Safari's
+              // default would route a deliberate HDHub test back to Apple.
+              params.set("provider",providerId);
+              if (type === "tv") {
+                params.set("season",String(season));
+                params.set("episode",String(episode));
+              }
+              const query = params.toString();
+              const active = trialProvider === providerId;
+              return active ? (
+                <span key={providerId} className="btn primary" aria-current="page">▶ {label} Smart Play</span>
+              ) : (
+                <a key={providerId} className="btn glass" href={`/hdhub-play/${type}/${id}${query ? "?" + query : ""}`}>▶ {label} Smart Play</a>
+              );
+            })}
+          </nav>
+        )}
         <div
           className="test-stream-video-wrap ym-player"
           ref={playerRef}
@@ -1561,7 +1586,7 @@ export default function TestStreamPlayer({
             <div className="test-stream-idle">
               <span className="test-stream-idle-icon">▶</span>
               <h2>{hdhubTrial ? loading || checkingSmart ? "Preparing your stream" : "Ready to watch" : "Choose a stream"}</h2>
-              <p>{hdhubTrial ? smartStatus || (loading ? "Finding HDHub sources…" : "Try automatic playback or a Watch option.") : "Select a Watch option to start watching."}</p>
+              <p>{hdhubTrial ? smartStatus || (loading ? `Finding ${trialProviderLabel} sources…` : !options.length ? `No sources from ${trialProviderLabel}. Try another provider above.` : "Try automatic playback or a Watch option.") : "Select a Watch option to start watching."}</p>
               {hdhubTrial && !loading && !checkingSmart && options.length > 0 && (
                 <button type="button" className="btn primary" onClick={beginSmartPlay}>▶ Smart Play</button>
               )}
@@ -2146,7 +2171,7 @@ export default function TestStreamPlayer({
       <aside className="test-stream-aside">
         <div className="test-stream-sources-heading">
           <small>YMCINEMA</small>
-          <h2>Available streams</h2>
+          <h2>{hdhubTrial ? `${trialProviderLabel} streams` : "Available streams"}</h2>
           <p>{hdhubTrial ? "Automatic startup, or choose a Watch option manually." : "Select a Watch option."}</p>
           {hdhubTrial && selected >= 0 && (
             <button type="button" className="btn primary" onClick={restartSmartPlay}

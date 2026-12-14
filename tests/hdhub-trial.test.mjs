@@ -63,3 +63,16 @@ test("season/episode passed to fallback but invalid values use safe defaults",()
   assert.deepEqual(episodeSelection(seasons,"0","2"),{season:0,episode:2});
   assert.deepEqual(episodeSelection(seasons,"9","99"),{season:1,episode:1});
 });
+
+
+test("Apple auto ranks first best candidate then diversifies startup attempts by provider",()=>{
+  const options=[
+    {provider:"A",format:"HLS",quality:"4K"},
+    {provider:"A",format:"HLS",quality:"4K"},
+    {provider:"B",format:"MP4",quality:"1080P"},
+    {provider:"C",format:"HLS",quality:"720P"},
+    {provider:"B",format:"MKV",quality:"4K"},
+  ].map(x=>({...x,url:"https://media.example.com/film"}));
+  assert.deepEqual(smartCandidateOrder(options,true,true),[0,2,3,1]);
+  assert.deepEqual(smartCandidateOrder(options,true,false),[0,1,2,3]);
+});
