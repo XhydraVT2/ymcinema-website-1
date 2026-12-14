@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { Input, MATROSKA, BlobSource } from "mediabunny";
-import { selectMediaSource, mp4Mime, prepareMkvCopy, nearestBufferedTime } from "../lib/safari-mkv-remux.mjs";
+import { selectMediaSource, mp4Mime, prepareMkvCopy, nearestBufferedTime, mkvFailureMessage } from "../lib/safari-mkv-remux.mjs";
 
 test("ManagedMediaSource wins when available", () => {
   class MSE { static isTypeSupported() { return true; } }
@@ -56,4 +56,13 @@ test("generated H.264/AAC MKV remuxes with both tracks and unchanged codec ident
     input=makeInput();
     await assert.rejects(prepareMkvCopy(input,()=>false,new WritableStream()),/original video\/audio codecs/);
   } finally {input?.dispose();await rm(dir,{recursive:true,force:true});}
+});
+
+ test("diagnostics distinguish network, range and attachment failures without exposing credentials", () => {
+ const err = new TypeError("https://private.example/token=SECRET");
+ assert.match(mkvFailureMessage(err,{network:"request-failed"}),/NETWORK/);
+ assert.match(mkvFailureMessage(err,{http:403}),/HTTP 403/);
+ assert.match(mkvFailureMessage(err,{stage:"track metadata",http:206,range:"206-hidden"}),/Content-Range unavailable/);
+ assert.match(mkvFailureMessage(err,{stage:"media source attachment",http:206}),/media source attachment/);
+ assert.doesNotMatch(mkvFailureMessage(err,{stage:"fragment append"}),/SECRET|private.example/);
 });

@@ -561,6 +561,7 @@ export default function TestStreamPlayer({
     const item = options[selected];
     const useMkvTrial = safariMkvTrial && hdhubTrial && applePlayback && item.format === "MKV";
     let mkvSession = null;
+    let lastMkvDiagnostic = "";
 
     let autoplayRequested = hdhubTrial || !applePlayback;
     let autoplayBlocked = false;
@@ -586,6 +587,7 @@ export default function TestStreamPlayer({
       video.load();
 
       setPlaying(false);
+      if (useMkvTrial && lastMkvDiagnostic && !reason.includes(lastMkvDiagnostic)) reason += " · " + lastMkvDiagnostic;
       if (hdhubTrial) onTrialFailure(reason, selected);
       else {
         setError(reason);
@@ -855,6 +857,7 @@ export default function TestStreamPlayer({
           if (cancelled || failed) return;
           mkvSession = startMkvRemux(video, item.url, {
             onStatus: value => { if (!cancelled && !failed) setMessage(value); },
+            onDiagnostic: value => { if (!cancelled && !failed) lastMkvDiagnostic = value; },
             onError: failSource,
           });
           return;
