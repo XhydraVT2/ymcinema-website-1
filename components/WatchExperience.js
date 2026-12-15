@@ -131,10 +131,9 @@ export default function WatchExperience({
   const baseUrl = type === "tv"
     ? source.tv(sourceId, season, episode)
     : source.movie(sourceId);
+  // Keep the original embedded player route for both play and resume.
   const url = source.requiresImdb && playFrom >= 0
-    ? (type === "movie"
-      ? `https://play4u.org/watch/${sourceId}?t=${playFrom}&autoplay=1`
-      : `${baseUrl}&t=${playFrom}`)
+    ? `${baseUrl}&t=${playFrom}`
     : baseUrl;
 
   async function choose(i) {
