@@ -37,6 +37,12 @@ export default function WatchExperience({
   const [loading, setLoading] = useState(false);
 
   const playerFrame = useRef(null);
+  const [resumeTest,setResumeTest] = useState(false);
+  const [testEvents,setTestEvents] = useState([]);
+  const [testCount,setTestCount] = useState(0);
+  useEffect(()=>{
+    setResumeTest(new URLSearchParams(window.location.search).get("resumeTest")==="1");
+  },[]);
   const [playFrom, setPlayFrom] = useState(-1);
   const [opening, setOpening] = useState(false);
   const request = useRef(0);
@@ -132,9 +138,42 @@ export default function WatchExperience({
     ? source.tv(sourceId, season, episode)
     : source.movie(sourceId);
   // Keep the original embedded player route for both play and resume.
-  const url = source.requiresImdb && playFrom >= 0
+  const regularUrl = source.requiresImdb && playFrom >= 0
     ? `${baseUrl}&t=${playFrom}`
     : baseUrl;
+  // Opt-in test only. No writes to the shared library from unverified sources.
+  const testActive = resumeTest && selected > 0;
+  const testTime = 120;
+  const url = testActive ? `${baseUrl}${baseUrl.includes("?") ? "&" : "?"}t=${testTime}` : regularUrl;
+  useEffect(()=>{
+    setTestEvents([]);
+    setTestCount(0);
+    if(!testActive || !started)return;
+    const origin = new URL(baseUrl).origin;
+    function onMessage(event){
+      if(event.origin !== origin || event.source !== playerFrame.current?.contentWindow)return;
+      let data=event.data;
+      if(typeof data==="string"){
+        if(data.length>20000)return;
+        try{data=JSON.parse(data);}catch{data={event:data};}
+      }
+      if(!data || typeof data!=="object")return;
+      const name=[data.event,data.type,data.name,data.action,data.method]
+        .find(v=>typeof v==="string" && /^[a-zA-Z0-9_.:-]{1,48}$/.test(v))||"message";
+      const fields={};
+      for(const c of [data,data.data,data.payload,data.detail,data.value,data.info]){
+        if(!c || typeof c!=="object")continue;
+        for(const key of ["currentTime","position","positionSeconds","time","seconds","duration","progress","played","percent","paused","playing","ended","errorCode"]){
+          const value=c[key];
+          if(typeof value==="boolean" || (typeof value==="number" && Number.isFinite(value) && Math.abs(value)<=1e12))fields[key]=value;
+        }
+      }
+      setTestCount(n=>n+1);
+      setTestEvents(events=>[{at:new Date().toLocaleTimeString(),event:name,fields},...events].slice(0,20));
+    }
+    window.addEventListener("message",onMessage);
+    return ()=>window.removeEventListener("message",onMessage);
+  },[testActive,started,baseUrl]);
 
   async function choose(i) {
     if (i === selected || opening || (sources[i].requiresImdb && !validImdb)) return;
@@ -268,6 +307,11 @@ export default function WatchExperience({
               <span>Having trouble? Try another Watch source.</span>
             </div>
             {source.requiresImdb && sync.notice && <p role="status">{sync.notice}</p>}
+            {testActive && <details open style={{marginTop:12,padding:12,border:"1px solid #ffffff30",borderRadius:10,background:"#15151b"}}>
+              <summary>{names[selected]} resume test — {testCount} messages</summary>
+              <p style={{fontSize:13,marginTop:8}}>Requested start: 2:00. Check the player time, then play for 20 seconds, pause and seek forward. No test events are saved to your profile.</p>
+              <pre style={{fontSize:12,overflowX:"auto",whiteSpace:"pre-wrap",maxHeight:260,overflowY:"auto"}}>{testEvents.length?JSON.stringify(testEvents,null,2):"No playback messages received yet."}</pre>
+            </details>}
           </>
         )}
       </div>
