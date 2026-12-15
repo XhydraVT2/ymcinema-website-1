@@ -25,7 +25,7 @@ async function access(req, profileId) {
 export async function GET(req) {
   try {
     const params = new URL(req.url).searchParams;
-    const profileId=params.get('profileId'), key=params.get('key');
+    const profileId=params.get('profileId'), key=params.get('key'), seriesId=params.get('seriesId');
     const ctx=await access(req,profileId);
     if (!ctx) return reply({error:'Profile denied'},403);
     let query=ctx.admin.from('ymcinema_tv_library').select('record_key,revision,deleted,payload,updated_at')
@@ -35,6 +35,10 @@ export async function GET(req) {
       const {data,error}=await query.eq('record_key',key).maybeSingle();
       if (error) throw error;
       return reply({record:data});
+    }
+    if (seriesId !== null) {
+      if (!/^[1-9]\d{0,9}$/.test(seriesId)) return reply({error:'Invalid series'},400);
+      query=query.like('record_key','tv:'+seriesId+':%');
     }
     const {data,error}=await query.eq('deleted',false).order('updated_at',{ascending:false}).limit(100);
     if (error) throw error;

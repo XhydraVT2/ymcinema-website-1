@@ -4,7 +4,7 @@
 import PlayIcon from "./PlayIcon";
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { usePlay4uResume } from "../lib/ym-auth/usePlay4uResume";
+import { usePlay4uResume, selectedProfile } from "../lib/ym-auth/usePlay4uResume";
 import { useYmPlaybackGate } from "../lib/ym-auth/useYmPlaybackGate";
 
 const names = Array.from({ length: 6 }, (_, i) => `Watch ${i + 1}`);
@@ -17,7 +17,8 @@ export default function WatchExperience({
   media,
   seasons,
   initialSeason = 1,
-  initialEpisode = 1
+  initialEpisode = 1,
+  resumeSeries = false
 }) {
   const router = useRouter();
   const [accessError, setAccessError] = useState("");
@@ -37,17 +38,14 @@ export default function WatchExperience({
   const [loading, setLoading] = useState(false);
 
   const playerFrame = useRef(null);
-  const [resumeTest,setResumeTest] = useState(false);
-  const [testEvents,setTestEvents] = useState([]);
-  const [testCount,setTestCount] = useState(0);
-  useEffect(()=>{
-    setResumeTest(new URLSearchParams(window.location.search).get("resumeTest")==="1");
-  },[]);
   const [playFrom, setPlayFrom] = useState(-1);
-  const [opening, setOpening] = useState(false);
+  const [opening, setOpening] = useState(true);
+  const starting = useRef(false);
   const request = useRef(0);
   const progressKey = type === "tv" ? `tv:${movieId}:${season}:${episode}` : `movie:${movieId}`;
-  const sync = usePlay4uResume({key:progressKey,media,active:started && selected===0,frame:playerFrame});
+  const supportsSync = (i) => i===0 || i===2;
+  const providerFor = (i) => i===2 ? "cinezo" : "play4u";
+  const sync = usePlay4uResume({key:progressKey,media,active:started && supportsSync(selected),frame:playerFrame,provider:providerFor(selected)});
 
   useEffect(() => {
     request.current++;
@@ -131,52 +129,19 @@ export default function WatchExperience({
     ? source.tv(sourceId, season, episode)
     : source.movie(sourceId);
   // Keep the original embedded player route for both play and resume.
-  const regularUrl = source.requiresImdb && playFrom >= 0
+  const url = source.requiresImdb && playFrom >= 0
     ? `${baseUrl}&t=${playFrom}`
     : baseUrl;
-  // Opt-in test only. No writes to the shared library from unverified sources.
-  const testActive = resumeTest && selected > 0;
-  const testTime = 120;
-  const url = testActive ? `${baseUrl}${baseUrl.includes("?") ? "&" : "?"}t=${testTime}` : regularUrl;
-  useEffect(()=>{
-    setTestEvents([]);
-    setTestCount(0);
-    if(!testActive || !started)return;
-    const origin = new URL(baseUrl).origin;
-    function onMessage(event){
-      if(event.origin !== origin || event.source !== playerFrame.current?.contentWindow)return;
-      let data=event.data;
-      if(typeof data==="string"){
-        if(data.length>20000)return;
-        try{data=JSON.parse(data);}catch{data={event:data};}
-      }
-      if(!data || typeof data!=="object")return;
-      const name=[data.event,data.type,data.name,data.action,data.method]
-        .find(v=>typeof v==="string" && /^[a-zA-Z0-9_.:-]{1,48}$/.test(v))||"message";
-      const fields={};
-      for(const c of [data,data.data,data.payload,data.detail,data.value,data.info]){
-        if(!c || typeof c!=="object")continue;
-        for(const key of ["currentTime","position","positionSeconds","time","seconds","duration","progress","played","percent","paused","playing","ended","errorCode"]){
-          const value=c[key];
-          if(typeof value==="boolean" || (typeof value==="number" && Number.isFinite(value) && Math.abs(value)<=1e12))fields[key]=value;
-        }
-      }
-      setTestCount(n=>n+1);
-      setTestEvents(events=>[{at:new Date().toLocaleTimeString(),event:name,fields},...events].slice(0,20));
-    }
-    window.addEventListener("message",onMessage);
-    return ()=>window.removeEventListener("message",onMessage);
-  },[testActive,started,baseUrl]);
 
   async function choose(i) {
     if (i === selected || opening || (sources[i].requiresImdb && !validImdb)) return;
-    if (started && selected === 0) sync.close();
-    if (started && i === 0) {
+    if (started && supportsSync(selected)) sync.close();
+    if (started && supportsSync(i)) {
       const attempt = ++request.current;
       setOpening(true);
-      const start = await sync.prepare();
+      const start = await sync.prepare(false,providerFor(i));
       if (attempt !== request.current) { setOpening(false); return; }
-      setPlayFrom(start>0 ? start : -1);
+      setPlayFrom(i===0 && start>0 ? start : -1);
       setOpening(false);
     } else setPlayFrom(-1);
     setSelected(i);
@@ -184,24 +149,61 @@ export default function WatchExperience({
   }
 
   async function beginWatch(fromStart = false) {
-    if (opening) return;
+    if (starting.current) return;
+    starting.current=true;
     setAccessError("");
     setOpening(true);
     const attempt = ++request.current;
-    const result = await gate.begin();
-    if (attempt !== request.current) {setOpening(false);return;}
-    if (!result.ok) {
-      setAccessError(result.error);
-      setOpening(false);
-      return;
+    try {
+      const result = await gate.begin();
+      if (attempt !== request.current) return;
+      if (!result.ok) {
+        setAccessError(result.error);
+        return;
+      }
+      const start = supportsSync(selected) ? await sync.prepare(fromStart,providerFor(selected)) : 0;
+      if (attempt !== request.current) { sync.close();return; }
+      setPlayFrom(selected===0 && (fromStart || start>0) ? start : -1);
+      setStarted(true);
+      setLoading(true);
+    } catch {
+      if(attempt===request.current)setAccessError("Could not start playback. Please try again.");
+    } finally {
+      starting.current=false;
+      if(attempt===request.current)setOpening(false);
     }
-    const start = selected === 0 ? await sync.prepare(fromStart) : 0;
-    if (attempt !== request.current) { sync.close();setOpening(false);return; }
-    setPlayFrom(selected===0 && (fromStart || start>0) ? start : -1);
-    setStarted(true);
-    setLoading(true);
-    setOpening(false);
   }
+
+  // Arriving on the watch page is the user's Play action. Resolve a series'
+  // last unfinished episode only if the URL does not explicitly select one.
+  useEffect(()=>{
+    let cancelled=false;
+    const controller=new AbortController();
+    async function autoPlay(){
+      if(resumeSeries){
+        const profileId=selectedProfile();
+        if(profileId){
+          try{
+            const response=await fetch('/api/ym-progress?'+new URLSearchParams({profileId,seriesId:String(movieId)}),
+              {cache:'no-store',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(5000)])});
+            if(response.ok){
+              const data=await response.json();
+              const record=(data.records||[]).find(r=>typeof r.record_key==="string" && r.record_key.startsWith("tv:"+movieId+":"));
+              const parts=record?.record_key.split(":");
+              const s=Number(parts?.[2]), e=Number(parts?.[3]);
+              if(!cancelled && selectedProfile()===profileId && Number.isInteger(s) && s>=1 && s<=seasons && Number.isInteger(e) && e>=1 && e<=9999 && (s!==initialSeason || e!==initialEpisode)){
+                router.replace("/watch/tv/"+movieId+"?season="+s+"&episode="+e,{scroll:false});
+                return;
+              }
+            }
+          }catch{}
+        }
+      }
+      if(!cancelled)beginWatch(false);
+    }
+    const timer=setTimeout(autoPlay,0);
+    return ()=>{cancelled=true;clearTimeout(timer);controller.abort();};
+  },[type,movieId,initialSeason,initialEpisode,resumeSeries]);
 
   function stopWatch() {
     request.current++;
@@ -236,6 +238,7 @@ export default function WatchExperience({
                 min="1"
                 max={seasons}
                 value={season}
+                disabled={opening}
                 onChange={e => updateEpisode(e.target.value, episode)}
               />
             </label>
@@ -246,6 +249,7 @@ export default function WatchExperience({
                 type="number"
                 min="1"
                 value={episode}
+                disabled={opening}
                 onChange={e => updateEpisode(season, e.target.value)}
               />
             </label>
@@ -262,8 +266,9 @@ export default function WatchExperience({
           >
             <PlayIcon /> {opening ? "Preparing…" : selected===0 && sync.resume>0 ? `Resume at ${Math.floor(sync.resume/60)}:${String(sync.resume%60).padStart(2,"0")}` : `Play ${names[selected]}`}
           </button>
-          {selected===0 && sync.resume>0 && <button type="button" disabled={opening} className="watch-close" onClick={()=>beginWatch(true)}>Start from beginning</button>}
-          {selected===0 && sync.notice && <p role="status">{sync.notice}</p>}
+          {supportsSync(selected) && sync.resume>0 && <button type="button" disabled={opening} className="watch-close" onClick={()=>beginWatch(true)}>Start from beginning</button>}
+          {selected===2 && sync.resume>0 && <p>Saved at {Math.floor(sync.resume/60)}:{String(sync.resume%60).padStart(2,"0")}. Seek there manually in Watch 3.</p>}
+          {supportsSync(selected) && sync.notice && <p role="status">{sync.notice}</p>}
           </div>
         ) : (
           <>
@@ -299,12 +304,8 @@ export default function WatchExperience({
               </button>
               <span>Having trouble? Try another Watch source.</span>
             </div>
-            {source.requiresImdb && sync.notice && <p role="status">{sync.notice}</p>}
-            {testActive && <details open style={{marginTop:12,padding:12,border:"1px solid #ffffff30",borderRadius:10,background:"#15151b"}}>
-              <summary>{names[selected]} resume test — {testCount} messages</summary>
-              <p style={{fontSize:13,marginTop:8}}>Requested start: 2:00. Check the player time, then play for 20 seconds, pause and seek forward. No test events are saved to your profile.</p>
-              <pre style={{fontSize:12,overflowX:"auto",whiteSpace:"pre-wrap",maxHeight:260,overflowY:"auto"}}>{testEvents.length?JSON.stringify(testEvents,null,2):"No playback messages received yet."}</pre>
-            </details>}
+            {supportsSync(selected) && sync.notice && <p role="status">{sync.notice}</p>}
+            {selected===2 && sync.manualTarget>0 && <p role="status">Resume at {Math.floor(sync.manualTarget/60)}:{String(sync.manualTarget%60).padStart(2,"0")} in the player. Your saved progress is protected until you reach that position.</p>}
           </>
         )}
       </div>
