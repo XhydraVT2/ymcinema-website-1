@@ -38,9 +38,10 @@ const SOURCES = [
   },
     // Watch 7 — Play4U (IMDb)
     {
-      movie: id => `https://play4u.org/${id}`,
-      tv: (id, s, e) => `https://play4u.org/series/${id}/s-${String(s).padStart(2,"0")}/ep-${String(e).padStart(2,"0")}`,
+      movie: id => `https://play4u.org/${id}?autoplay=1`,
+      tv: (id, s, e) => `https://play4u.org/series/${id}/s-${String(s).padStart(2,"0")}/ep-${String(e).padStart(2,"0")}?autoplay=1`,
       requiresImdb: true,
+      maskShare: true,
       sandbox: true
     },
 
@@ -123,6 +124,7 @@ export default function MoviePlayer({ movieId, imdbId = null, type = "movie" }) 
 
       <div className="movie-player-frame">
         {playing ? (
+          <>
           <iframe
             key={url}
             src={url}
@@ -135,6 +137,8 @@ export default function MoviePlayer({ movieId, imdbId = null, type = "movie" }) 
               ? { sandbox: "allow-scripts allow-same-origin allow-presentation" }
               : {})}
           />
+          {source.maskShare && <div aria-hidden="true" style={{position:"absolute",top:12,right:8,width:52,height:50,background:"#000",zIndex:3,pointerEvents:"auto"}} />}
+          </>
         ) : (
           <div className="movie-player-idle">
             <button
