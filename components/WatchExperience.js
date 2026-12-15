@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import { usePlay4uResume } from "../lib/ym-auth/usePlay4uResume";
 import { useYmPlaybackGate } from "../lib/ym-auth/useYmPlaybackGate";
 
-const names = Array.from({ length: 7 }, (_, i) => `Watch ${i + 1}`);
+const names = Array.from({ length: 6 }, (_, i) => `Watch ${i + 1}`);
 
 export default function WatchExperience({
   movieId,
@@ -116,14 +116,7 @@ export default function WatchExperience({
       sandbox: true
     },
 
-    // Watch 6 — Cinesrc
-    {
-      movie: id => `https://cinesrc.st/embed/movie/${id}?autoplay=true`,
-      tv: (id, s, e) => `https://cinesrc.st/embed/tv/${id}?s=${s}&e=${e}&autoplay=true`,
-      sandbox: true
-    },
-
-    // Watch 7 — Vidrift
+    // Watch 6 — Vidrift
     {
       movie: id => `https://embed.vidrift.net/embed/movie/${id}?autoplay=true`,
       tv: (id, s, e) => `https://embed.vidrift.net/embed/tv/${id}/${s}/${e}?autoplay=true`,
