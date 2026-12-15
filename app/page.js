@@ -1,5 +1,6 @@
 import { getCategory, getHeroSlides } from "../lib/tmdb";
 
+import YmContinueWatching from "../components/YmContinueWatching";
 import Hero from "../components/Hero";
 import Genres from "../components/Genres";
 import PlatformCarousel from "../components/PlatformCarousel";
@@ -81,6 +82,7 @@ export default async function Home({ searchParams }) {
     <>
       <Hero slides={slides} />
       <main className="wrap">
+        <YmContinueWatching />
         {BEFORE.map(wide)}
         <Providers providers={providers} selected={selectedProvider} ptype={providerType} titles={providerTitles} mkHref={mkHref} />
 

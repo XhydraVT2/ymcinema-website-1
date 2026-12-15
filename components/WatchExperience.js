@@ -4,7 +4,7 @@
 import PlayIcon from "./PlayIcon";
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
-import MoviePlayer from "./MoviePlayer";
+import { usePlay4uResume } from "../lib/ym-auth/usePlay4uResume";
 import { useYmPlaybackGate } from "../lib/ym-auth/useYmPlaybackGate";
 
 const names = Array.from({ length: 7 }, (_, i) => `Watch ${i + 1}`);
@@ -14,6 +14,7 @@ export default function WatchExperience({
   imdbId = null,
   type,
   title,
+  media,
   seasons,
   initialSeason = 1,
   initialEpisode = 1
@@ -21,72 +22,46 @@ export default function WatchExperience({
   const router = useRouter();
   const [accessError, setAccessError] = useState("");
   const gate = useYmPlaybackGate(() => {
+    request.current++;
+    sync.close();
+    setOpening(false);
     setStarted(false);
     setLoading(false);
     setAccessError("Viewing access expired. Check My Account.");
   });
 
-  const [selected, setSelected] = useState(0);
+  const [selected, setSelected] = useState(/^tt\d+$/.test(imdbId || "") ? 0 : 1);
   const [started, setStarted] = useState(false);
   const [season, setSeason] = useState(initialSeason);
   const [episode, setEpisode] = useState(initialEpisode);
   const [loading, setLoading] = useState(false);
 
-  // First-party diagnostic: observe only voluntary messages from Play4U.
   const playerFrame = useRef(null);
-  const [resumeEvents, setResumeEvents] = useState([]);
-  const [messageCount, setMessageCount] = useState(0);
-  useEffect(() => {
-    setResumeEvents([]);
-    setMessageCount(0);
-    if (selected !== 6 || !started) return;
-    function onMessage(event) {
-      if (event.origin !== "https://play4u.org" ||
-          event.source !== playerFrame.current?.contentWindow) return;
-      let data = event.data;
-      if (typeof data === "string") {
-        if (data.length > 20000) return;
-        try { data = JSON.parse(data); }
-        catch { data = { event: data }; }
-      }
-      if (!data || typeof data !== "object") return;
-      const eventName = [data.event, data.type, data.name, data.action, data.method]
-        .find(value => typeof value === "string" && /^[a-zA-Z0-9_.:-]{1,48}$/.test(value)) || "message";
-      const fields = {};
-      const candidates = [data, data.data, data.payload, data.detail, data.value];
-      for (const container of candidates) {
-        if (!container || typeof container !== "object") continue;
-        for (const key of ["currentTime","position","positionSeconds","time","seconds","duration","progress","played","percent","paused","playing"]) {
-          const value = container[key];
-          if (typeof value === "boolean" ||
-              (typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 1e12)) {
-            fields[key] = value;
-          }
-        }
-      }
-      // Record names and numeric/boolean fields only, no URLs, tokens or raw payload.
-      setMessageCount(count => count + 1);
-      setResumeEvents(events => [{ at: new Date().toLocaleTimeString(), event: eventName, fields }, ...events].slice(0, 12));
-    }
-    window.addEventListener("message", onMessage);
-    return () => window.removeEventListener("message", onMessage);
-  }, [selected, started, movieId, season, episode]);
-
+  const [playFrom, setPlayFrom] = useState(-1);
+  const [opening, setOpening] = useState(false);
+  const request = useRef(0);
+  const progressKey = type === "tv" ? `tv:${movieId}:${season}:${episode}` : `movie:${movieId}`;
+  const sync = usePlay4uResume({key:progressKey,media,active:started && selected===0,frame:playerFrame});
 
   useEffect(() => {
+    request.current++;
     setSeason(initialSeason);
     setEpisode(initialEpisode);
     setStarted(false);
     setLoading(false);
+    return () => { request.current++; };
   }, [movieId, initialSeason, initialEpisode]);
 
   const updateEpisode = (s, e) => {
+    request.current++;
+    sync.close();
     gate.end();
     const nextSeason = Math.min(seasons, Math.max(1, Number(s) || 1));
     const nextEpisode = Math.max(1, Number(e) || 1);
 
     setSeason(nextSeason);
     setEpisode(nextEpisode);
+    setOpening(false);
     setStarted(false);
     setLoading(false);
 
@@ -97,14 +72,23 @@ export default function WatchExperience({
   };
 
   const sources = [
-    // Watch 1 — Cinevu
+    // Watch 1 — Play4U (IMDb)
+    {
+      movie: id => `https://play4u.org/${id}?autoplay=1`,
+      tv: (id, s, e) => `https://play4u.org/series/${id}/s-${String(s).padStart(2,"0")}/ep-${String(e).padStart(2,"0")}?autoplay=1`,
+      requiresImdb: true,
+      maskShare: true,
+      sandbox: true
+    },
+
+    // Watch 2 — Cinevu
     {
       movie: id => `https://cinevu.icu/player.html?type=movie&id=${id}`,
       tv: (id, s, e) => `https://embed.cinevu.icu/embed/tv/${id}/${s}/${e}`,
       sandbox: true
     },
 
-    // Watch 2 — Cinezo
+    // Watch 3 — Cinezo
     {
       movie: id => `https://player.cinezo.live/embed/movie/${id}?autoplay=true`,
       tv: (id, s, e) => `https://player.cinezo.live/embed/tv/${id}/${s}/${e}?autoplay=true`,
@@ -112,77 +96,89 @@ export default function WatchExperience({
     },
 
 
-    // Watch 3 — Vidzen
+    // Watch 4 — Vidzen
     {
       movie: id => `https://vidzen.fun/movie/${id}?autoPlay=true`,
       tv: (id, s, e) => `https://vidzen.fun/tv/${id}?season=${s}&episode=${e}&autoPlay=true`,
       sandbox: true
     },
 
-    // Watch 4 — NXsha
+    // Watch 5 — NXsha
     {
       movie: id => `https://nxsha.space/embed/movie/${id}?autoplay=true`,
       tv: (id, s, e) => `https://nxsha.space/embed/tv/${id}/${s}/${e}?autoplay=true`,
       sandbox: true
     },
 
-    // Watch 5 — Cinesrc
+    // Watch 6 — Cinesrc
     {
       movie: id => `https://cinesrc.st/embed/movie/${id}?autoplay=true`,
       tv: (id, s, e) => `https://cinesrc.st/embed/tv/${id}?s=${s}&e=${e}&autoplay=true`,
       sandbox: true
     },
 
-    // Watch 6 — Vidrift
+    // Watch 7 — Vidrift
     {
       movie: id => `https://embed.vidrift.net/embed/movie/${id}?autoplay=true`,
       tv: (id, s, e) => `https://embed.vidrift.net/embed/tv/${id}/${s}/${e}?autoplay=true`,
       sandbox: false
-    },
-
-    // Watch 7 — Play4U (IMDb)
-    {
-      movie: id => `https://play4u.org/${id}?autoplay=1`,
-      tv: (id, s, e) => `https://play4u.org/series/${id}/s-${String(s).padStart(2,"0")}/ep-${String(e).padStart(2,"0")}?autoplay=1`,
-      requiresImdb: true,
-      maskShare: true,
-      sandbox: true
     }
   ];
 
   const source = sources[selected];
   const validImdb = /^tt\d+$/.test(imdbId || "");
   const sourceId = source.requiresImdb ? imdbId : movieId;
-  const url = type === "tv"
+  const baseUrl = type === "tv"
     ? source.tv(sourceId, season, episode)
     : source.movie(sourceId);
+  const url = source.requiresImdb && playFrom >= 0
+    ? (type === "movie"
+      ? `https://play4u.org/watch/${sourceId}?t=${playFrom}&autoplay=1`
+      : `${baseUrl}&t=${playFrom}`)
+    : baseUrl;
 
-  function choose(i) {
-    if (sources[i].requiresImdb && !validImdb) return;
+  async function choose(i) {
+    if (i === selected || opening || (sources[i].requiresImdb && !validImdb)) return;
+    if (started && selected === 0) sync.close();
+    if (started && i === 0) {
+      const attempt = ++request.current;
+      setOpening(true);
+      const start = await sync.prepare();
+      if (attempt !== request.current) { setOpening(false); return; }
+      setPlayFrom(start>0 ? start : -1);
+      setOpening(false);
+    } else setPlayFrom(-1);
     setSelected(i);
-    if (started) {
-      setLoading(true);
-    }
+    if (started) setLoading(true);
   }
 
-  async function beginWatch() {
+  async function beginWatch(fromStart = false) {
+    if (opening) return;
     setAccessError("");
-
+    setOpening(true);
+    const attempt = ++request.current;
     const result = await gate.begin();
-
+    if (attempt !== request.current) {setOpening(false);return;}
     if (!result.ok) {
       setAccessError(result.error);
+      setOpening(false);
       return;
     }
-
+    const start = selected === 0 ? await sync.prepare(fromStart) : 0;
+    if (attempt !== request.current) { sync.close();setOpening(false);return; }
+    setPlayFrom(selected===0 && (fromStart || start>0) ? start : -1);
     setStarted(true);
     setLoading(true);
+    setOpening(false);
   }
 
   function stopWatch() {
+    request.current++;
+    sync.close();
     gate.end();
     setStarted(false);
     setLoading(false);
+    setOpening(false);
   }
 
   return (
@@ -226,13 +222,18 @@ export default function WatchExperience({
         )}
 
         {!started ? (
+          <div>
           <button
+            disabled={opening}
             className="watch-big-play"
             aria-label={`Play ${title} using ${names[selected]}`}
-            onClick={beginWatch}
+            onClick={() => beginWatch(false)}
           >
-            <PlayIcon /> Play {names[selected]}
+            <PlayIcon /> {opening ? "Preparing…" : selected===0 && sync.resume>0 ? `Resume at ${Math.floor(sync.resume/60)}:${String(sync.resume%60).padStart(2,"0")}` : `Play ${names[selected]}`}
           </button>
+          {selected===0 && sync.resume>0 && <button type="button" disabled={opening} className="watch-close" onClick={()=>beginWatch(true)}>Start from beginning</button>}
+          {selected===0 && sync.notice && <p role="status">{sync.notice}</p>}
+          </div>
         ) : (
           <>
             <div className="watch-player-box" aria-label={`${title} player`}>
@@ -267,14 +268,7 @@ export default function WatchExperience({
               </button>
               <span>Having trouble? Try another Watch source.</span>
             </div>
-            {source.requiresImdb && (
-              <details open style={{marginTop:12,padding:"12px",border:"1px solid #ffffff30",borderRadius:10,background:"#15151b"}}>
-                <summary>Resume compatibility test — {messageCount} messages</summary>
-                <p style={{fontSize:13,marginTop:8}}>Play for 30 seconds, pause, seek forward, then resume. A supported player may send timing events here.</p>
-                <pre style={{fontSize:12,overflowX:"auto",whiteSpace:"pre-wrap",maxHeight:240,overflowY:"auto"}}>{resumeEvents.length ? JSON.stringify(resumeEvents,null,2) : "No playback messages received yet."}</pre>
-                <button type="button" onClick={() => {setResumeEvents([]);setMessageCount(0);}}>Clear messages</button>
-              </details>
-            )}
+            {source.requiresImdb && sync.notice && <p role="status">{sync.notice}</p>}
           </>
         )}
       </div>
@@ -296,7 +290,7 @@ export default function WatchExperience({
             key={name}
             className={selected === i ? "active" : ""}
             aria-pressed={selected === i}
-            disabled={sources[i].requiresImdb && !validImdb}
+            disabled={opening || (sources[i].requiresImdb && !validImdb)}
             onClick={() => choose(i)}
           >
             <span className="watch-source-dot" />
