@@ -2,7 +2,7 @@
 "use client";
 
 import PlayIcon from "./PlayIcon";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import MoviePlayer from "./MoviePlayer";
 import { useYmPlaybackGate } from "../lib/ym-auth/useYmPlaybackGate";
@@ -31,6 +31,47 @@ export default function WatchExperience({
   const [season, setSeason] = useState(initialSeason);
   const [episode, setEpisode] = useState(initialEpisode);
   const [loading, setLoading] = useState(false);
+
+  // First-party diagnostic: observe only voluntary messages from Play4U.
+  const playerFrame = useRef(null);
+  const [resumeEvents, setResumeEvents] = useState([]);
+  const [messageCount, setMessageCount] = useState(0);
+  useEffect(() => {
+    setResumeEvents([]);
+    setMessageCount(0);
+    if (selected !== 6 || !started) return;
+    function onMessage(event) {
+      if (event.origin !== "https://play4u.org" ||
+          event.source !== playerFrame.current?.contentWindow) return;
+      let data = event.data;
+      if (typeof data === "string") {
+        if (data.length > 20000) return;
+        try { data = JSON.parse(data); }
+        catch { data = { event: data }; }
+      }
+      if (!data || typeof data !== "object") return;
+      const eventName = [data.event, data.type, data.name, data.action, data.method]
+        .find(value => typeof value === "string" && /^[a-zA-Z0-9_.:-]{1,48}$/.test(value)) || "message";
+      const fields = {};
+      const candidates = [data, data.data, data.payload, data.detail, data.value];
+      for (const container of candidates) {
+        if (!container || typeof container !== "object") continue;
+        for (const key of ["currentTime","position","positionSeconds","time","seconds","duration","progress","played","percent","paused","playing"]) {
+          const value = container[key];
+          if (typeof value === "boolean" ||
+              (typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= 1e12)) {
+            fields[key] = value;
+          }
+        }
+      }
+      // Record names and numeric/boolean fields only, no URLs, tokens or raw payload.
+      setMessageCount(count => count + 1);
+      setResumeEvents(events => [{ at: new Date().toLocaleTimeString(), event: eventName, fields }, ...events].slice(0, 12));
+    }
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [selected, started, movieId, season, episode]);
+
 
   useEffect(() => {
     setSeason(initialSeason);
@@ -202,6 +243,7 @@ export default function WatchExperience({
               )}
 
               <iframe
+                ref={playerFrame}
                 key={url}
                 src={url}
                 title={names[selected]}
@@ -225,6 +267,14 @@ export default function WatchExperience({
               </button>
               <span>Having trouble? Try another Watch source.</span>
             </div>
+            {source.requiresImdb && (
+              <details open style={{marginTop:12,padding:"12px",border:"1px solid #ffffff30",borderRadius:10,background:"#15151b"}}>
+                <summary>Resume compatibility test — {messageCount} messages</summary>
+                <p style={{fontSize:13,marginTop:8}}>Play for 30 seconds, pause, seek forward, then resume. A supported player may send timing events here.</p>
+                <pre style={{fontSize:12,overflowX:"auto",whiteSpace:"pre-wrap",maxHeight:240,overflowY:"auto"}}>{resumeEvents.length ? JSON.stringify(resumeEvents,null,2) : "No playback messages received yet."}</pre>
+                <button type="button" onClick={() => {setResumeEvents([]);setMessageCount(0);}}>Clear messages</button>
+              </details>
+            )}
           </>
         )}
       </div>
