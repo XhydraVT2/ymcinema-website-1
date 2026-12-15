@@ -20,11 +20,11 @@ const SOURCES = [
     sandbox: true,
   },
 
-  // Watch 3 - Vidgold (NO SANDBOX)
+  // Watch 3 - Vidgold (SANDBOX ENABLED)
   {
     movie: (id) => `https://player.vidgold.net/embed/movie/${id}`,
     tv: (id, s, e) => `https://player.vidgold.net/embed/tv/${id}/${s}/${e}`,
-    sandbox: false,
+    sandbox: true,
   },
 
   // Watch 4 - Vidzen

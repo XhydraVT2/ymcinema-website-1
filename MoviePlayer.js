@@ -18,7 +18,7 @@ const SOURCES = [
   {
     movie: (id) => `https://player.vidgold.net/embed/movie/${id}`,
     tv: (id, s, e) => `https://player.vidgold.net/embed/tv/${id}/${s}/${e}`,
-    sandbox: false,
+    sandbox: true,
   },
   {
     movie: (id) => `https://vidzen.fun/movie/${id}?autoPlay=true`,

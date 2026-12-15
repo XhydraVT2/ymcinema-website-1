@@ -17,7 +17,7 @@ export default function WatchExperience({movieId,type,title,seasons,initialSeaso
   const sources = [
     { movie:id=>`https://cinevu.icu/player.html?type=movie&id=${id}`,tv:(id,s,e)=>`https://embed.cinevu.icu/embed/tv/${id}/${s}/${e}`,sandbox:true },
     { movie:id=>`https://player.cinezo.live/embed/movie/${id}?autoplay=true`,tv:(id,s,e)=>`https://player.cinezo.live/embed/tv/${id}/${s}/${e}?autoplay=true`,sandbox:true },
-    { movie:id=>`https://player.vidgold.net/embed/movie/${id}`,tv:(id,s,e)=>`https://player.vidgold.net/embed/tv/${id}/${s}/${e}`,sandbox:false },
+    { movie:id=>`https://player.vidgold.net/embed/movie/${id}`,tv:(id,s,e)=>`https://player.vidgold.net/embed/tv/${id}/${s}/${e}`,sandbox:true },
     { movie:id=>`https://vidzen.fun/movie/${id}?autoPlay=true`,tv:(id,s,e)=>`https://vidzen.fun/tv/${id}?season=${s}&episode=${e}&autoPlay=true`,sandbox:true },
     { movie:id=>`https://nxsha.space/embed/movie/${id}?autoplay=true`,tv:(id,s,e)=>`https://nxsha.space/embed/tv/${id}/${s}/${e}?autoplay=true`,sandbox:true },
     { movie:id=>`https://cinesrc.st/embed/movie/${id}?autoplay=true`,tv:(id,s,e)=>`https://cinesrc.st/embed/tv/${id}?s=${s}&e=${e}&autoplay=true`,sandbox:true },
