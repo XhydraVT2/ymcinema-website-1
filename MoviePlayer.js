@@ -4,6 +4,7 @@
 import PlayIcon from "./PlayIcon";
 import { useState } from "react";
 
+const WATCH_NUMBERS = [1, 2, 4, 5, 6, 7, 8, 9, 10];
 const SOURCES = [
   {
     movie: (id) => `https://cinevu.icu/player.html?type=movie&id=${id}`,
@@ -13,11 +14,6 @@ const SOURCES = [
   {
     movie: (id) => `https://player.cinezo.live/embed/movie/${id}?autoplay=true`,
     tv: (id, s, e) => `https://player.cinezo.live/embed/tv/${id}/${s}/${e}?autoplay=true`,
-    sandbox: true,
-  },
-  {
-    movie: (id) => `https://player.vidgold.net/embed/movie/${id}`,
-    tv: (id, s, e) => `https://player.vidgold.net/embed/tv/${id}/${s}/${e}`,
     sandbox: true,
   },
   {
@@ -40,6 +36,20 @@ const SOURCES = [
     tv: (id, s, e) => `https://embed.vidrift.net/embed/tv/${id}/${s}/${e}?autoplay=true`,
     sandbox: false,
   },
+    // Watch 8 — CinemaOS
+    {
+      movie: id => `https://cinemaos.tech/watch/movie/${id}`,
+      tv: (id, s, e) => `https://cinemaos.tech/watch/tv/${id}?season=${s}&episode=${e}`,
+      sandbox: true
+    },
+
+    // Watch 9 — Airflix
+    {
+      movie: id => `https://airflix1.com/embed/movie/${id}`,
+      tv: (id, s, e) => `https://airflix1.com/embed/tv/${id}/${s}/${e}`,
+      sandbox: true
+    },
+
   {
     movie: (id) => `https://rivestream.ru/watch?type=movie&id=${id}&autoplay=true`,
     tv: (id, s, e) => `https://rivestream.ru/watch?type=tv&id=${id}&season=${s}&episode=${e}&autoplay=true`,
@@ -79,7 +89,7 @@ export default function MoviePlayer({ movieId, type = "movie" }) {
         >
           {SOURCES.map((_, index) => (
             <option key={index} value={index}>
-              Watch {index + 1}
+              Watch {WATCH_NUMBERS[index]}
             </option>
           ))}
         </select>
@@ -121,7 +131,7 @@ export default function MoviePlayer({ movieId, type = "movie" }) {
           <iframe
             key={url}
             src={url}
-            title={`Watch ${selected + 1} player`}
+            title={`Watch ${WATCH_NUMBERS[selected]} player`}
             allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
             allowFullScreen
             referrerPolicy="no-referrer"

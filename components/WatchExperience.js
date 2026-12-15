@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 import MoviePlayer from "./MoviePlayer";
 import { useYmPlaybackGate } from "../lib/ym-auth/useYmPlaybackGate";
 
-const names = Array.from({ length: 7 }, (_, i) => `Watch ${i + 1}`);
+const names = [1, 2, 4, 5, 6, 7, 8, 9].map(n => `Watch ${n}`);
 
 export default function WatchExperience({
   movieId,
@@ -69,12 +69,6 @@ export default function WatchExperience({
       sandbox: true
     },
 
-    // Watch 3 — Vidgold
-    {
-      movie: id => `https://player.vidgold.net/embed/movie/${id}`,
-      tv: (id, s, e) => `https://player.vidgold.net/embed/tv/${id}/${s}/${e}`,
-      sandbox: true
-    },
 
     // Watch 4 — Vidzen
     {
@@ -102,6 +96,20 @@ export default function WatchExperience({
       movie: id => `https://embed.vidrift.net/embed/movie/${id}?autoplay=true`,
       tv: (id, s, e) => `https://embed.vidrift.net/embed/tv/${id}/${s}/${e}?autoplay=true`,
       sandbox: false
+    },
+
+    // Watch 8 — CinemaOS
+    {
+      movie: id => `https://cinemaos.tech/watch/movie/${id}`,
+      tv: (id, s, e) => `https://cinemaos.tech/watch/tv/${id}?season=${s}&episode=${e}`,
+      sandbox: true
+    },
+
+    // Watch 9 — Airflix
+    {
+      movie: id => `https://airflix1.com/embed/movie/${id}`,
+      tv: (id, s, e) => `https://airflix1.com/embed/tv/${id}/${s}/${e}`,
+      sandbox: true
     }
   ];
 
