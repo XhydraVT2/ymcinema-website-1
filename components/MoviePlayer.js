@@ -4,8 +4,8 @@
 import PlayIcon from "./PlayIcon";
 import { useState } from "react";
 
-// Source order: Watch 1–10
-const WATCH_NUMBERS = [1, 2, 4, 5, 6, 7, 8, 9, 10];
+// Source order: Watch 1–8
+const WATCH_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8];
 const SOURCES = [
   // Watch 1 - Cinevu
   {
@@ -22,49 +22,43 @@ const SOURCES = [
   },
 
 
-  // Watch 4 - Vidzen
+  // Watch 3 - Vidzen
   {
     movie: (id) => `https://vidzen.fun/movie/${id}?autoPlay=true`,
     tv: (id, s, e) => `https://vidzen.fun/tv/${id}?season=${s}&episode=${e}&autoPlay=true`,
     sandbox: true,
   },
 
-  // Watch 5 - NXsha
+  // Watch 4 - NXsha
   {
     movie: (id) => `https://nxsha.space/embed/movie/${id}?autoplay=true`,
     tv: (id, s, e) => `https://nxsha.space/embed/tv/${id}/${s}/${e}?autoplay=true`,
     sandbox: true,
   },
 
-  // Watch 6 - Cinesrc
+  // Watch 5 - Cinesrc
   {
     movie: (id) => `https://cinesrc.st/embed/movie/${id}?autoplay=true`,
     tv: (id, s, e) => `https://cinesrc.st/embed/tv/${id}?s=${s}&e=${e}&autoplay=true`,
     sandbox: true,
   },
 
-  // Watch 7 - Vidrift
+  // Watch 6 - Vidrift
   {
     movie: (id) => `https://embed.vidrift.net/embed/movie/${id}?autoplay=true`,
     tv: (id, s, e) => `https://embed.vidrift.net/embed/tv/${id}/${s}/${e}?autoplay=true`,
     sandbox: false,
   },
 
-    // Watch 8 — CinemaOS
+    // Watch 7 — Play4U (IMDb)
     {
-      movie: id => `https://cinemaos.tech/watch/movie/${id}`,
-      tv: (id, s, e) => `https://cinemaos.tech/watch/tv/${id}?season=${s}&episode=${e}`,
+      movie: id => `https://play4u.org/${id}`,
+      tv: (id, s, e) => `https://play4u.org/series/${id}/s-${String(s).padStart(2,"0")}/ep-${String(e).padStart(2,"0")}`,
+      requiresImdb: true,
       sandbox: true
     },
 
-    // Watch 9 — Airflix
-    {
-      movie: id => `https://airflix1.com/embed/movie/${id}`,
-      tv: (id, s, e) => `https://airflix1.com/embed/tv/${id}/${s}/${e}`,
-      sandbox: true
-    },
-
-  // Watch 10 - Rivestream (legacy)
+  // Watch 8 - Rivestream (legacy)
   {
     movie: (id) => `https://rivestream.ru/watch?type=movie&id=${id}&autoplay=true`,
     tv: (id, s, e) => `https://rivestream.ru/watch?type=tv&id=${id}&season=${s}&episode=${e}&autoplay=true`,
@@ -72,14 +66,15 @@ const SOURCES = [
   },
 ];
 
-export default function MoviePlayer({ movieId, type = "movie" }) {
+export default function MoviePlayer({ movieId, imdbId = null, type = "movie" }) {
   const [selected, setSelected] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [season, setSeason] = useState(1);
   const [episode, setEpisode] = useState(1);
 
   const source = SOURCES[selected];
-  const id = encodeURIComponent(movieId);
+  const validImdb = /^tt\d+$/.test(imdbId || "");
+  const id = encodeURIComponent(source.requiresImdb ? imdbId : movieId);
 
   const url =
     type === "tv"
@@ -107,7 +102,7 @@ export default function MoviePlayer({ movieId, type = "movie" }) {
           }}
         >
           {SOURCES.map((_, index) => (
-            <option key={index} value={index}>
+            <option key={index} value={index} disabled={SOURCES[index].requiresImdb && !validImdb}>
               Watch {WATCH_NUMBERS[index]}
             </option>
           ))}

@@ -7,10 +7,11 @@ import { useRouter } from "next/navigation";
 import MoviePlayer from "./MoviePlayer";
 import { useYmPlaybackGate } from "../lib/ym-auth/useYmPlaybackGate";
 
-const names = [1, 2, 4, 5, 6, 7, 8, 9].map(n => `Watch ${n}`);
+const names = Array.from({ length: 7 }, (_, i) => `Watch ${i + 1}`);
 
 export default function WatchExperience({
   movieId,
+  imdbId = null,
   type,
   title,
   seasons,
@@ -70,56 +71,52 @@ export default function WatchExperience({
     },
 
 
-    // Watch 4 — Vidzen
+    // Watch 3 — Vidzen
     {
       movie: id => `https://vidzen.fun/movie/${id}?autoPlay=true`,
       tv: (id, s, e) => `https://vidzen.fun/tv/${id}?season=${s}&episode=${e}&autoPlay=true`,
       sandbox: true
     },
 
-    // Watch 5 — NXsha
+    // Watch 4 — NXsha
     {
       movie: id => `https://nxsha.space/embed/movie/${id}?autoplay=true`,
       tv: (id, s, e) => `https://nxsha.space/embed/tv/${id}/${s}/${e}?autoplay=true`,
       sandbox: true
     },
 
-    // Watch 6 — Cinesrc
+    // Watch 5 — Cinesrc
     {
       movie: id => `https://cinesrc.st/embed/movie/${id}?autoplay=true`,
       tv: (id, s, e) => `https://cinesrc.st/embed/tv/${id}?s=${s}&e=${e}&autoplay=true`,
       sandbox: true
     },
 
-    // Watch 7 — Vidrift
+    // Watch 6 — Vidrift
     {
       movie: id => `https://embed.vidrift.net/embed/movie/${id}?autoplay=true`,
       tv: (id, s, e) => `https://embed.vidrift.net/embed/tv/${id}/${s}/${e}?autoplay=true`,
       sandbox: false
     },
 
-    // Watch 8 — CinemaOS
+    // Watch 7 — Play4U (IMDb)
     {
-      movie: id => `https://cinemaos.tech/watch/movie/${id}`,
-      tv: (id, s, e) => `https://cinemaos.tech/watch/tv/${id}?season=${s}&episode=${e}`,
-      sandbox: true
-    },
-
-    // Watch 9 — Airflix
-    {
-      movie: id => `https://airflix1.com/embed/movie/${id}`,
-      tv: (id, s, e) => `https://airflix1.com/embed/tv/${id}/${s}/${e}`,
+      movie: id => `https://play4u.org/${id}`,
+      tv: (id, s, e) => `https://play4u.org/series/${id}/s-${String(s).padStart(2,"0")}/ep-${String(e).padStart(2,"0")}`,
+      requiresImdb: true,
       sandbox: true
     }
   ];
 
   const source = sources[selected];
-  const url =
-    type === "tv"
-      ? source.tv(movieId, season, episode)
-      : source.movie(movieId);
+  const validImdb = /^tt\d+$/.test(imdbId || "");
+  const sourceId = source.requiresImdb ? imdbId : movieId;
+  const url = type === "tv"
+    ? source.tv(sourceId, season, episode)
+    : source.movie(sourceId);
 
   function choose(i) {
+    if (sources[i].requiresImdb && !validImdb) return;
     setSelected(i);
     if (started) {
       setLoading(true);
@@ -247,12 +244,13 @@ export default function WatchExperience({
             key={name}
             className={selected === i ? "active" : ""}
             aria-pressed={selected === i}
+            disabled={sources[i].requiresImdb && !validImdb}
             onClick={() => choose(i)}
           >
             <span className="watch-source-dot" />
             {name}
             <small>
-              {selected === i && loading ? "CONNECTING" : "READY"}
+              {sources[i].requiresImdb && !validImdb ? "UNAVAILABLE" : selected === i && loading ? "CONNECTING" : "READY"}
             </small>
           </button>
         ))}

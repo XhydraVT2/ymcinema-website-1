@@ -4,7 +4,7 @@
 import PlayIcon from "./PlayIcon";
 import { useState } from "react";
 
-const WATCH_NUMBERS = [1, 2, 4, 5, 6, 7, 8, 9, 10];
+const WATCH_NUMBERS = [1, 2, 3, 4, 5, 6, 7, 8];
 const SOURCES = [
   {
     movie: (id) => `https://cinevu.icu/player.html?type=movie&id=${id}`,
@@ -36,17 +36,11 @@ const SOURCES = [
     tv: (id, s, e) => `https://embed.vidrift.net/embed/tv/${id}/${s}/${e}?autoplay=true`,
     sandbox: false,
   },
-    // Watch 8 — CinemaOS
+    // Watch 7 — Play4U (IMDb)
     {
-      movie: id => `https://cinemaos.tech/watch/movie/${id}`,
-      tv: (id, s, e) => `https://cinemaos.tech/watch/tv/${id}?season=${s}&episode=${e}`,
-      sandbox: true
-    },
-
-    // Watch 9 — Airflix
-    {
-      movie: id => `https://airflix1.com/embed/movie/${id}`,
-      tv: (id, s, e) => `https://airflix1.com/embed/tv/${id}/${s}/${e}`,
+      movie: id => `https://play4u.org/${id}`,
+      tv: (id, s, e) => `https://play4u.org/series/${id}/s-${String(s).padStart(2,"0")}/ep-${String(e).padStart(2,"0")}`,
+      requiresImdb: true,
       sandbox: true
     },
 
@@ -57,14 +51,15 @@ const SOURCES = [
   },
 ];
 
-export default function MoviePlayer({ movieId, type = "movie" }) {
+export default function MoviePlayer({ movieId, imdbId = null, type = "movie" }) {
   const [selected, setSelected] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [season, setSeason] = useState(1);
   const [episode, setEpisode] = useState(1);
 
   const source = SOURCES[selected];
-  const id = encodeURIComponent(movieId);
+  const validImdb = /^tt\d+$/.test(imdbId || "");
+  const id = encodeURIComponent(source.requiresImdb ? imdbId : movieId);
   const url = type === "tv"
     ? source.tv(id, season, episode)
     : source.movie(id);
@@ -88,7 +83,7 @@ export default function MoviePlayer({ movieId, type = "movie" }) {
           }}
         >
           {SOURCES.map((_, index) => (
-            <option key={index} value={index}>
+            <option key={index} value={index} disabled={SOURCES[index].requiresImdb && !validImdb}>
               Watch {WATCH_NUMBERS[index]}
             </option>
           ))}
