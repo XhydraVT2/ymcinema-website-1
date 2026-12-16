@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import YmCastPreview from "./YmCastPreview";
 import { useYmPlaybackGate } from "../lib/ym-auth/useYmPlaybackGate";
 import { prefersNativeHls, playbackDiagnostic } from "../lib/live-tv-playback.mjs";
-import { smartCandidateOrder, createSmartRun, nextSmartIndex, SMART_STARTUP_MS, episodeSelection } from "../lib/hdhub-smart.mjs";
+import { smartCandidateOrder, priorityStartupOrder, createSmartRun, nextSmartIndex, SMART_STARTUP_MS, episodeSelection } from "../lib/hdhub-smart.mjs";
 
 function trackName(track, index, kind) {
   const name = String(track?.name || track?.label || "").trim();
@@ -152,6 +152,8 @@ export default function TestStreamPlayer({
   initialSeasonNumber = null,
   initialEpisodeNumber = null,
   fallbackEnabled = true,
+  qualityFirst = false,
+  preferHdHub = false,
   safariMkvTrial = false,
 }) {
   const videoRef = useRef(null);
@@ -354,9 +356,10 @@ export default function TestStreamPlayer({
 
   async function beginSmartPlay() {
     if (!hdhubTrial || checkingSmart || loading || selected >= 0) return;
-    const order = smartCandidateOrder(options, applePlayback || trialProvider === "apple-auto", trialProvider === "apple-auto");
+    const ranked = smartCandidateOrder(options, applePlayback || trialProvider === "apple-auto", trialProvider === "apple-auto", qualityFirst, preferHdHub);
+    const order = preferHdHub ? priorityStartupOrder(ranked,options) : ranked;
     if (!order.length) {
-      setSmartStatus(applePlayback ? `No browser-compatible ${trialProviderLabel} candidates. Try Apple Streams or another trial provider.` : `No playable ${trialProviderLabel} candidates.`);
+      setSmartStatus(applePlayback ? `No browser-compatible ${trialProviderLabel} candidates. Choose another compatible file if available.` : `No playable ${trialProviderLabel} candidates.`);
       return;
     }
     autoAttemptRef.current = true;
@@ -364,7 +367,7 @@ export default function TestStreamPlayer({
     setError("");
     setCheckingSmart(true);
     setSmartStatus("Checking viewing access…");
-    const run = createSmartRun(order);
+    const run = createSmartRun(order, Date.now(), preferHdHub);
     smartRunRef.current = run;
     const permission = await playbackGate.begin();
     if (generation !== requestGeneration.current || smartRunRef.current !== run) return;
@@ -376,10 +379,10 @@ export default function TestStreamPlayer({
       return;
     }
     // The startup budget starts after authorization, not during account checks.
-    const readyRun = createSmartRun(order);
+    const readyRun = createSmartRun(order, Date.now(), preferHdHub);
     readyRun.pending = false;
     smartRunRef.current = readyRun;
-    setSmartStatus("Trying the best compatible source…");
+    setSmartStatus(preferHdHub && options[readyRun.index]?.preferred ? "Trying the best HDHub source…" : "Trying the best compatible source…");
     setSelected(readyRun.index);
   }
 
@@ -411,14 +414,14 @@ export default function TestStreamPlayer({
     const next = nextSmartIndex(run,index);
     if (next !== null) {
       setError("");
-      setSmartStatus("Trying another compatible source…");
+      setSmartStatus(preferHdHub && !options[next]?.preferred ? "Trying a backup source…" : "Trying another compatible source…");
       setSelected(next);
       return;
     }
     smartRunRef.current = null;
     setSmartStatus("");
     setSelected(-1);
-    setError(reason + " Use a Watch option or switch to your existing streams.");
+    setError(reason + " Try another Watch option or return to Original Play.");
     playbackGate.end();
   }
 
@@ -821,7 +824,7 @@ export default function TestStreamPlayer({
       video.addEventListener("playing", onTrialPlaying);
       const run = smartRunRef.current;
       const remaining = run ? Math.max(1, run.deadline - Date.now()) : SMART_STARTUP_MS;
-      startupTimer = window.setTimeout(() => failSource(useMkvTrial ? "MKV trial: no playable video within 35 seconds." : `${trialProviderLabel} could not start within the trial timeout.`),
+      startupTimer = window.setTimeout(() => failSource(useMkvTrial ? "MKV trial: no playable video within 35 seconds." : `${trialProviderLabel} could not start in time.`),
         useMkvTrial ? 35000 : Math.min(SMART_STARTUP_MS, remaining));
     }
     video.addEventListener("loadedmetadata", onMetadataReady);
@@ -1604,7 +1607,7 @@ export default function TestStreamPlayer({
             <div className="test-stream-idle">
               <span className="test-stream-idle-icon">▶</span>
               <h2>{hdhubTrial ? loading || checkingSmart ? "Preparing your stream" : "Ready to watch" : "Choose a stream"}</h2>
-              <p>{hdhubTrial ? smartStatus || (loading ? `Finding ${trialProviderLabel} sources…` : !options.length ? `No sources from ${trialProviderLabel}. Try another provider above.` : "Try automatic playback or a Watch option.") : "Select a Watch option to start watching."}</p>
+              <p>{hdhubTrial ? smartStatus || (loading ? `Finding ${trialProviderLabel} sources…` : !options.length ? `No sources from ${trialProviderLabel} for this title.` : "Try automatic playback or a Watch option.") : "Select a Watch option to start watching."}</p>
               {hdhubTrial && !loading && !checkingSmart && options.length > 0 && (
                 <button type="button" className="btn primary" onClick={beginSmartPlay}>▶ Smart Play</button>
               )}
@@ -2189,7 +2192,7 @@ export default function TestStreamPlayer({
       <aside className="test-stream-aside">
         <div className="test-stream-sources-heading">
           <small>YMCINEMA</small>
-          <h2>{hdhubTrial ? `${trialProviderLabel} streams` : "Available streams"}</h2>
+          <h2>{preferHdHub ? "Available streams" : hdhubTrial ? `${trialProviderLabel} streams` : "Available streams"}</h2>
           <p>{hdhubTrial ? "Automatic startup, or choose a Watch option manually." : "Select a Watch option."}</p>
           {hdhubTrial && selected >= 0 && (
             <button type="button" className="btn primary" onClick={restartSmartPlay}
@@ -2274,7 +2277,7 @@ export default function TestStreamPlayer({
 
         {applePlayback && (
           <p className="test-stream-help">
-            {hdhubTrial && safariMkvTrial ? "MKV experiment: select an MKV Watch option in an individual provider tab to test browser playback." : "On iPhone, iPad, or Safari, try HLS or MP4 first. MKV may require a compatible version from the source provider."}
+            {hdhubTrial && safariMkvTrial ? "MKV experiment: select an MKV Watch option to test browser playback." : "On iPhone, iPad, or Safari, try HLS or MP4 first. MKV may require a compatible version from the source provider."}
           </p>
         )}
 
@@ -2296,7 +2299,7 @@ export default function TestStreamPlayer({
                 <strong>{item.label?.replace(/ · HLS test$/, "") || item.provider || `Stream ${i + 1}`}</strong>
 
                 <small>
-                  {item.quality || "Unknown quality"} ·{" "}
+                  {preferHdHub && item.preferred ? "HDHub · " : ""}{item.quality || "Unknown quality"} ·{" "}
                   {item.format || "Unknown format"}
                   {applePlayback &&
                   (item.format === "HLS" ||

@@ -76,3 +76,21 @@ test("Apple auto ranks first best candidate then diversifies startup attempts by
   assert.deepEqual(smartCandidateOrder(options,true,true),[0,2,3,1]);
   assert.deepEqual(smartCandidateOrder(options,true,false),[0,1,2,3]);
 });
+
+test("More Streams SmartPlay prefers HDHub resolution, then format; excludes Apple MKV",()=>{
+  const choices=[
+    {format:"MP4",quality:"1080P"},
+    {format:"MKV",quality:"4K"},
+    {format:"HLS",quality:"4K"},
+    {format:"Stream",quality:"4K"},
+    {format:"MP4",quality:"720P"}
+  ].map((x,i)=>({...x,url:"https://media.example.com/"+i}));
+  assert.deepEqual(smartCandidateOrder(choices,false,false,true),[2,3,1,0,4]);
+  assert.deepEqual(smartCandidateOrder(choices,true,false,true),[2,3,0,4]);
+  const run=createSmartRun(smartCandidateOrder(choices,true,false,true),100);
+  run.pending=false;
+  assert.equal(nextSmartIndex(run,2,101),3);
+  assert.equal(nextSmartIndex(run,3,102),0);
+  run.started=true;
+  assert.equal(nextSmartIndex(run,0,103),null);
+});

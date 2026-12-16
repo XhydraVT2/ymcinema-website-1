@@ -2,6 +2,8 @@ import Link from "next/link";
 import Image from "next/image";
 import { notFound } from "next/navigation";
 import { tmdb, IMG } from "../../../../lib/tmdb";
+import { getYmAdmin } from "../../../../lib/ym-auth/admin";
+import { castingPreviewEnabled } from "../../../../lib/casting-preview.mjs";
 import TestStreamPlayer from "../../../../components/TestStreamPlayer";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +18,7 @@ export default async function Page({ params, searchParams }) {
   const seasons = type === "tv" ? (details.seasons || [])
     .filter(s => Number.isInteger(s.season_number) && s.season_number >= 0 && s.episode_count > 0)
     .map(s => ({ number: s.season_number, name: s.name || `Season ${s.season_number}`, count: s.episode_count })) : [];
+  const admin = process.env.YM_CAST_ADMIN_TEST === "false" ? null : await getYmAdmin().catch(() => null);
   return (
     <main className="test-stream-page">
       {details.backdrop_path && <div className="test-stream-backdrop"><Image alt="" src={`${IMG}/w1280${details.backdrop_path}`} fill sizes="100vw" priority /></div>}
@@ -24,18 +27,14 @@ export default async function Page({ params, searchParams }) {
         <header className="test-stream-header">
           <div className="test-stream-eyebrow">STREAMING OPTIONS</div>
           <h1>{details.title || details.name || "Title"}</h1>
-          <p>Choose another way to watch.</p>
-          <Link
-            href={`/apple-streams/${type}/${id}`}
-            style={{ display: "inline-flex", alignItems: "center", gap: 10, marginTop: 18, padding: "13px 18px", border: "1px solid rgba(255,114,148,.55)", borderRadius: 15, color: "#fff", fontWeight: 750, background: "linear-gradient(120deg,rgba(225,22,73,.27),rgba(24,26,40,.96))", textDecoration: "none", boxShadow: "0 8px 28px rgba(0,0,0,.18)" }}
-          >
-            <span aria-hidden="true" style={{fontSize:20}}>📱</span>
-            Safari / iPhone / iPad
-            <span aria-hidden="true" style={{opacity:.75}}>↗</span>
-          </Link>
-          <p style={{fontSize:12, opacity:.72, marginTop:8}}>Dedicated HLS / MP4 streaming options</p>
+          <p>Smart Play tries HDHub first, then other available streams.</p>
+          <Link className="btn glass test-stream-detail-button" href={`/apple-streams/${type}/${id}${type === "tv" && typeof query.season === "string" && typeof query.episode === "string" ? "?" + new URLSearchParams({season:query.season,episode:query.episode}).toString() : ""}`}>Safari / iPhone / iPad ↗</Link>
         </header>
-        <TestStreamPlayer id={id} type={type} seasons={seasons} initialSeasonNumber={typeof query.season === "string" ? query.season : null} initialEpisodeNumber={typeof query.episode === "string" ? query.episode : null}/>
+        <TestStreamPlayer id={id} type={type} seasons={seasons}
+          sourceEndpoint="/api/more-streams" hdhubTrial trialProvider="hdhub" trialProviderLabel="More Streams"
+          fallbackEnabled={false} qualityFirst preferHdHub
+          castingPreview={castingPreviewEnabled(process.env,admin)}
+          safariMkvTrial={process.env.YM_SAFARI_MKV_TRIAL_ENABLED === "true"} initialSeasonNumber={typeof query.season === "string" ? query.season : null} initialEpisodeNumber={typeof query.episode === "string" ? query.episode : null}/>
       </div>
     </main>
   );
