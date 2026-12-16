@@ -8,6 +8,34 @@ import { usePlay4uResume, selectedProfile } from "../lib/ym-auth/usePlay4uResume
 import { useYmPlaybackGate } from "../lib/ym-auth/useYmPlaybackGate";
 
 const names = Array.from({ length: 6 }, (_, i) => `Watch ${i + 1}`);
+const CINEVU_ORIGINS=new Set(["https://cinevu.icu","https://embed.cinevu.icu"]);
+const diagnosticMode=()=>typeof window!=="undefined" && new URLSearchParams(window.location.search).get("cinevuTest")==="1";
+
+// Only collect playback-related primitive values. Do not record URLs,
+// headers, tokens, personal data, or arbitrary message payloads.
+function cinevuFields(data){
+  if(typeof data==="string"){
+    if(data.length>16000)return null;
+    try{data=JSON.parse(data)}catch{return /^[a-zA-Z0-9_.:-]{1,48}$/.test(data)?{event:data}:null;}
+  }
+  if(!data || typeof data!=="object")return null;
+  const fields={};
+  const eventKeys=new Set(["type","event","eventType","name","action","method","status","state","player_status","playerStatus"]);
+  const numberKeys=new Set(["currentTime","duration","position","time","progress","percent","percentage","played","elapsed","current_time","player_progress","player_duration","timestamp","season","episode"]);
+  const boolKeys=new Set(["paused","playing","ended","ready","seeking"]);
+  function inspect(v,depth,path){
+    if(!v || typeof v!=="object" || depth>3)return;
+    for(const [k,x] of Object.entries(v).slice(0,50)){
+      const key=path?path+"."+k:k;
+      if(eventKeys.has(k) && typeof x==="string" && /^[a-zA-Z0-9_.:-]{1,48}$/.test(x))fields[key]=x;
+      else if(numberKeys.has(k) && typeof x==="number" && Number.isFinite(x))fields[key]=x;
+      else if(boolKeys.has(k) && typeof x==="boolean")fields[key]=x;
+      else if(["data","payload","detail","value","playback","player","state","progress","event","message"].includes(k))inspect(x,depth+1,key);
+    }
+  }
+  inspect(data,0,"");
+  return fields;
+}
 
 export default function WatchExperience({
   movieId,
@@ -36,6 +64,10 @@ export default function WatchExperience({
   const [season, setSeason] = useState(initialSeason);
   const [episode, setEpisode] = useState(initialEpisode);
   const [loading, setLoading] = useState(false);
+  const [cinevuTest,setCinevuTest]=useState(false);
+  const [cinevuEvents,setCinevuEvents]=useState([]);
+  const [cinevuCount,setCinevuCount]=useState(0);
+  useEffect(()=>{setCinevuTest(diagnosticMode());},[]);
 
   const playerFrame = useRef(null);
   const [playFrom, setPlayFrom] = useState(-1);
@@ -43,7 +75,7 @@ export default function WatchExperience({
   const starting = useRef(false);
   const request = useRef(0);
   const progressKey = type === "tv" ? `tv:${movieId}:${season}:${episode}` : `movie:${movieId}`;
-  const supportsSync = (i) => [0,2,3,4,5].includes(i);
+  const supportsSync = (i) => !diagnosticMode() && [0,2,3,4,5].includes(i);
   const providerFor = (i) => ({0:"play4u",2:"cinezo",3:"vidzen",4:"nxsha",5:"vidrift"})[i] || "play4u";
   const sync = usePlay4uResume({key:progressKey,media,active:started && supportsSync(selected),frame:playerFrame,provider:providerFor(selected)});
 
@@ -55,6 +87,22 @@ export default function WatchExperience({
     setLoading(false);
     return () => { request.current++; };
   }, [movieId, initialSeason, initialEpisode]);
+
+  useEffect(()=>{
+    if(!cinevuTest || selected!==1)return;
+    function listener(event){
+      if(!CINEVU_ORIGINS.has(event.origin) || !playerFrame.current?.contentWindow)return;
+      const fields=cinevuFields(event.data);
+      if(fields===null)return;
+      const direct=event.source===playerFrame.current.contentWindow;
+      // Both known Cinevu origins are checked, including a possible nested
+      // Luma player. This is read-only diagnostics, never a sync write.
+      setCinevuCount(n=>n+1);
+      setCinevuEvents(prev=>[{at:new Date().toLocaleTimeString(),origin:event.origin,frame:direct?"direct":"nested/other",fields},...prev].slice(0,30));
+    }
+    window.addEventListener("message",listener);
+    return ()=>window.removeEventListener("message",listener);
+  },[cinevuTest,selected]);
 
   const updateEpisode = (s, e) => {
     request.current++;
@@ -182,6 +230,11 @@ export default function WatchExperience({
     let cancelled=false;
     const controller=new AbortController();
     async function autoPlay(){
+      if(diagnosticMode()){
+        setSelected(1);
+        setOpening(false);
+        return;
+      }
       if(resumeSeries){
         const profileId=selectedProfile();
         if(profileId){
@@ -224,6 +277,7 @@ export default function WatchExperience({
         </div>
 
         <h1>{title}</h1>
+        {cinevuTest && <p role="status">Cinevu timestamp test. Your profile progress will not be updated by this test.</p>}
 
         {accessError && (
           <p role="alert" className="test-stream-alert">
@@ -306,6 +360,13 @@ export default function WatchExperience({
               </button>
               <span>Having trouble? Try another Watch source.</span>
             </div>
+            {cinevuTest && selected===1 && <details open style={{marginTop:14,padding:14,border:"1px solid #ffffff30",borderRadius:10,background:"#17171e"}}>
+              <summary>Cinevu timestamp diagnostic — {cinevuCount} messages</summary>
+              <p style={{fontSize:13,marginTop:8}}>Play for 20 seconds, seek forward, then pause. Copy these results, including zero messages if none arrive.</p>
+              <pre style={{maxHeight:240,overflow:"auto",whiteSpace:"pre-wrap",fontSize:12}}>{cinevuEvents.length?JSON.stringify(cinevuEvents,null,2):"No Cinevu playback messages received."}</pre>
+              <button type="button" className="watch-close" onClick={()=>{navigator.clipboard?.writeText(JSON.stringify({count:cinevuCount,events:cinevuEvents},null,2)).catch(()=>{});}}>Copy results</button>
+              <button type="button" className="watch-close" onClick={()=>{setCinevuEvents([]);setCinevuCount(0);}}>Clear</button>
+            </details>}
             {supportsSync(selected) && sync.notice && <p role="status">{sync.notice}</p>}
             {[3,4,5].includes(selected) && sync.manualTarget>0 && <p role="status">Resuming at {Math.floor(sync.manualTarget/60)}:{String(sync.manualTarget%60).padStart(2,"0")}. If the player does not jump there, seek to this time manually. Your saved progress is protected.</p>}
             {selected===2 && sync.manualTarget>0 && <p role="status">Resume at {Math.floor(sync.manualTarget/60)}:{String(sync.manualTarget%60).padStart(2,"0")} in the player. Your saved progress is protected until you reach that position.</p>}
