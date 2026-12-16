@@ -75,6 +75,39 @@ export default function WatchExperience({
   useEffect(()=>{setCinevuTest(diagnosticMode());},[]);
 
   const playerFrame = useRef(null);
+  const playerBox = useRef(null);
+  const [siteFullscreenReady, setSiteFullscreenReady] = useState(false);
+  const [siteFullscreen, setSiteFullscreen] = useState(false);
+  const [fullscreenNotice, setFullscreenNotice] = useState("");
+  useEffect(() => {
+    // Preserve the provider's native fullscreen on touch devices and browsers
+    // without the standard element fullscreen API (notably some iPhones).
+    const supported = document.fullscreenEnabled &&
+      typeof document.documentElement.requestFullscreen === "function" &&
+      window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+    setSiteFullscreenReady(Boolean(supported));
+    const changed = () => setSiteFullscreen(
+      Boolean(playerBox.current && document.fullscreenElement === playerBox.current)
+    );
+    document.addEventListener("fullscreenchange", changed);
+    return () => document.removeEventListener("fullscreenchange", changed);
+  }, []);
+  async function toggleSiteFullscreen() {
+    setFullscreenNotice("");
+    try {
+      if (document.fullscreenElement === playerBox.current) {
+        await document.exitFullscreen();
+      } else if (playerBox.current) {
+        await playerBox.current.requestFullscreen();
+      }
+    } catch {
+      setFullscreenNotice("Fullscreen is not available in this browser. Try the original player fullscreen button.");
+      setSiteFullscreenReady(false);
+    }
+  }
+  // Scope the context-menu preference to the site's own playback UI.
+  // Events inside a cross-origin frame cannot be intercepted here.
+  const preventPlayerMenu = event => event.preventDefault();
   const [playFrom, setPlayFrom] = useState(-1);
   const [opening, setOpening] = useState(true);
   const starting = useRef(false);
@@ -176,6 +209,7 @@ export default function WatchExperience({
   ];
 
   const source = sources[selected];
+  const useSiteFullscreen = Boolean(source.maskShare && siteFullscreenReady);
   const validImdb = /^tt\d+$/.test(imdbId || "");
   const sourceId = source.requiresImdb ? imdbId : movieId;
   const baseUrl = type === "tv"
@@ -333,7 +367,13 @@ export default function WatchExperience({
           </div>
         ) : (
           <>
-            <div className="watch-player-box" aria-label={`${title} player`}>
+            <div
+              ref={playerBox}
+              className="watch-player-box"
+              aria-label={`${title} player`}
+              onContextMenu={preventPlayerMenu}
+              style={siteFullscreen ? {width:"100vw",height:"100vh",maxWidth:"none",maxHeight:"none",aspectRatio:"auto",border:0,borderRadius:0,margin:0,background:"#000",animation:"none"} : undefined}
+            >
               {loading && (
                 <div className="watch-loading">
                   Connecting to {names[selected]}…
@@ -345,8 +385,8 @@ export default function WatchExperience({
                 key={url}
                 src={url}
                 title={names[selected]}
-                allowFullScreen
-                allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                allowFullScreen={!useSiteFullscreen}
+                allow={"autoplay; encrypted-media; picture-in-picture; web-share 'none'; " + (useSiteFullscreen ? "fullscreen 'none'" : "fullscreen")}
                 referrerPolicy="no-referrer"
                 onLoad={() => { setLoading(false); sync.onPlayerLoad(); }}
                 {...(source.sandbox
@@ -356,15 +396,21 @@ export default function WatchExperience({
                     }
                   : {})}
               />
-{source.maskShare && <div aria-hidden="true" style={{position:"absolute",top:12,right:8,width:52,height:50,background:"#000",zIndex:3,pointerEvents:"auto"}} />}
+              {source.maskShare && <div aria-hidden="true" style={{position:"absolute",top:12,right:8,width:52,height:50,background:"#000",zIndex:3,pointerEvents:"auto"}} />}
+              {siteFullscreen && <button type="button" onClick={toggleSiteFullscreen}
+                style={{position:"absolute",top:12,left:"50%",transform:"translateX(-50%)",zIndex:4,border:"1px solid #ffffff50",borderRadius:8,padding:"7px 12px",background:"#101014dd",color:"#fff",cursor:"pointer",fontSize:13}}>
+                Exit fullscreen
+              </button>}
             </div>
 
-            <div className="watch-controls">
+            <div className="watch-controls" onContextMenu={preventPlayerMenu}>
+              {useSiteFullscreen && <button type="button" className="watch-close" onClick={toggleSiteFullscreen}>⛶ Fullscreen</button>}
               <button className="watch-close" onClick={stopWatch}>
                 ■ Stop playback
               </button>
               <span>Having trouble? Try another Watch source.</span>
             </div>
+            {fullscreenNotice && <p role="status">{fullscreenNotice}</p>}
             {cinevuTest && selected===1 && <details open style={{marginTop:14,padding:14,border:"1px solid #ffffff30",borderRadius:10,background:"#17171e"}}>
               <summary>Cinevu timestamp diagnostic — {cinevuCount} messages</summary>
               <p style={{fontSize:13,marginTop:8}}>Play for 20 seconds, seek forward, then pause. Copy these results, including zero messages if none arrive.</p>
