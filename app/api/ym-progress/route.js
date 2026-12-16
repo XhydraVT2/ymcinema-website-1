@@ -79,3 +79,25 @@ export async function POST(req) {
     return reply({revision:data.revision,deleted});
   } catch { return reply({error:'Could not save progress'},503); }
 }
+
+// Use the existing versioned progress RPC to write a tombstone.
+// This clears one movie/episode for the authenticated viewer profile only.
+export async function DELETE(req) {
+  if (req.headers.get('origin') && req.headers.get('origin')!==new URL(req.url).origin)
+    return reply({error:'Origin denied'},403);
+  try {
+    const b=await req.json().catch(()=>null);
+    if (!b || !keyPattern.test(b.key||'') || !validProfileId(b.mutationId) ||
+        !Number.isSafeInteger(b.revision) || b.revision<1)
+      return reply({error:'Invalid removal'},400);
+    const ctx=await access(req,b.profileId);
+    if (!ctx) return reply({error:'Profile denied'},403);
+    const {data,error}=await ctx.admin.rpc('ym_web_library_progress',{
+      p_user:ctx.user.id,p_profile_id:b.profileId,p_key:b.key,p_base_revision:b.revision,
+      p_mutation_id:b.mutationId,p_payload:{},p_deleted:true
+    });
+    if (error) throw error;
+    if (!data?.ok) return reply({error:'Progress changed on another device. Refresh and try again.',conflict:!!data?.conflict},409);
+    return reply({revision:data.revision,deleted:true});
+  } catch { return reply({error:'Could not remove progress'},503); }
+}

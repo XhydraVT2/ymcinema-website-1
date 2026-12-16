@@ -43,8 +43,8 @@ export default function WatchExperience({
   const starting = useRef(false);
   const request = useRef(0);
   const progressKey = type === "tv" ? `tv:${movieId}:${season}:${episode}` : `movie:${movieId}`;
-  const supportsSync = (i) => [0,2,3,5].includes(i);
-  const providerFor = (i) => ({0:"play4u",2:"cinezo",3:"vidzen",5:"vidrift"})[i] || "play4u";
+  const supportsSync = (i) => [0,2,3,4,5].includes(i);
+  const providerFor = (i) => ({0:"play4u",2:"cinezo",3:"vidzen",4:"nxsha",5:"vidrift"})[i] || "play4u";
   const sync = usePlay4uResume({key:progressKey,media,active:started && supportsSync(selected),frame:playerFrame,provider:providerFor(selected)});
 
   useEffect(() => {
@@ -131,7 +131,9 @@ export default function WatchExperience({
   // Keep the original embedded player route for both play and resume.
   const url = source.requiresImdb && playFrom >= 0
     ? `${baseUrl}&t=${playFrom}`
-    : selected===3 && playFrom>=0 ? `${baseUrl}&startAt=${playFrom}` : baseUrl;
+    : selected===3 && playFrom>=0 ? `${baseUrl}&startAt=${playFrom}`
+    : selected===4 && typeof window!=="undefined" ? `${baseUrl}&${new URLSearchParams({history:"1",parent_origin:window.location.origin,history_id:`ym:${progressKey}`})}`
+    : baseUrl;
 
   async function choose(i) {
     if (i === selected || opening || (sources[i].requiresImdb && !validImdb)) return;
@@ -305,7 +307,7 @@ export default function WatchExperience({
               <span>Having trouble? Try another Watch source.</span>
             </div>
             {supportsSync(selected) && sync.notice && <p role="status">{sync.notice}</p>}
-            {[3,5].includes(selected) && sync.manualTarget>0 && <p role="status">Resuming at {Math.floor(sync.manualTarget/60)}:{String(sync.manualTarget%60).padStart(2,"0")}. If the player does not jump there, seek to this time manually. Your saved progress is protected.</p>}
+            {[3,4,5].includes(selected) && sync.manualTarget>0 && <p role="status">Resuming at {Math.floor(sync.manualTarget/60)}:{String(sync.manualTarget%60).padStart(2,"0")}. If the player does not jump there, seek to this time manually. Your saved progress is protected.</p>}
             {selected===2 && sync.manualTarget>0 && <p role="status">Resume at {Math.floor(sync.manualTarget/60)}:{String(sync.manualTarget%60).padStart(2,"0")} in the player. Your saved progress is protected until you reach that position.</p>}
           </>
         )}
