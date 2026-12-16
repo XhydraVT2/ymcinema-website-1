@@ -8,6 +8,11 @@ import { usePlay4uResume, selectedProfile } from "../lib/ym-auth/usePlay4uResume
 import { useYmPlaybackGate } from "../lib/ym-auth/useYmPlaybackGate";
 
 const names = Array.from({ length: 6 }, (_, i) => `Watch ${i + 1}`);
+function formatPlaybackTime(seconds){
+  const t=Math.max(0,Math.floor(Number(seconds)||0));
+  const h=Math.floor(t/3600),m=Math.floor(t/60)%60,sec=t%60;
+  return h? `${h}:${String(m).padStart(2,"0")}:${String(sec).padStart(2,"0")}` : `${m}:${String(sec).padStart(2,"0")}`;
+}
 const CINEVU_ORIGINS=new Set(["https://cinevu.icu","https://embed.cinevu.icu"]);
 const diagnosticMode=()=>typeof window!=="undefined" && new URLSearchParams(window.location.search).get("cinevuTest")==="1";
 
@@ -320,10 +325,10 @@ export default function WatchExperience({
             aria-label={`Play ${title} using ${names[selected]}`}
             onClick={() => beginWatch(false)}
           >
-            <PlayIcon /> {opening ? "Preparing…" : selected===0 && sync.resume>0 ? `Resume at ${Math.floor(sync.resume/60)}:${String(sync.resume%60).padStart(2,"0")}` : `Play ${names[selected]}`}
+            <PlayIcon /> {opening ? "Preparing…" : selected===0 && sync.resume>0 ? `Resume at ${formatPlaybackTime(sync.resume)}` : `Play ${names[selected]}`}
           </button>
           {supportsSync(selected) && sync.resume>0 && <button type="button" disabled={opening} className="watch-close" onClick={()=>beginWatch(true)}>Start from beginning</button>}
-          {selected===2 && sync.resume>0 && <p>Saved at {Math.floor(sync.resume/60)}:{String(sync.resume%60).padStart(2,"0")}. Seek there manually in Watch 3.</p>}
+          {selected===2 && sync.resume>0 && <p>Saved at {formatPlaybackTime(sync.resume)}. Seek there manually in Watch 3.</p>}
           {supportsSync(selected) && sync.notice && <p role="status">{sync.notice}</p>}
           </div>
         ) : (
@@ -368,8 +373,8 @@ export default function WatchExperience({
               <button type="button" className="watch-close" onClick={()=>{setCinevuEvents([]);setCinevuCount(0);}}>Clear</button>
             </details>}
             {supportsSync(selected) && sync.notice && <p role="status">{sync.notice}</p>}
-            {[3,4,5].includes(selected) && sync.manualTarget>0 && <p role="status">Resuming at {Math.floor(sync.manualTarget/60)}:{String(sync.manualTarget%60).padStart(2,"0")}. If the player does not jump there, seek to this time manually. Your saved progress is protected.</p>}
-            {selected===2 && sync.manualTarget>0 && <p role="status">Resume at {Math.floor(sync.manualTarget/60)}:{String(sync.manualTarget%60).padStart(2,"0")} in the player. Your saved progress is protected until you reach that position.</p>}
+            {[3,4,5].includes(selected) && sync.manualTarget>0 && <p role="status">Resuming at {formatPlaybackTime(sync.manualTarget)}. If the player does not jump there, seek to this time manually. Your saved progress is protected.</p>}
+            {selected===2 && sync.manualTarget>0 && <p role="status">Resume at {formatPlaybackTime(sync.manualTarget)} in the player. Your saved progress is protected until you reach that position.</p>}
           </>
         )}
       </div>

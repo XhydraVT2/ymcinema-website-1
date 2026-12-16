@@ -8,6 +8,11 @@ import SpotlightCard from './SpotlightCard';
 import Reveal from './Reveal';
 import { selectedProfile } from '../lib/ym-auth/usePlay4uResume';
 
+function watchedLabel(position){
+  const minutes=Math.max(0,Math.floor((Number(position)||0)/60000));
+  const h=Math.floor(minutes/60),m=minutes%60;
+  return h? `${h}h ${String(m).padStart(2,"0")}m watched` : `${m} min watched`;
+}
 export default function YmContinueWatching(){
   const [list,setList]=useState({profileId:null,records:[]});
   const [removing,setRemoving]=useState({});
@@ -100,7 +105,7 @@ export default function YmContinueWatching(){
                 </div>
               </div>
               <div className="wt">{title}</div>
-              <div className="wm"><span>{kind==='tv'?`S${season} · E${episode} · `:''}{Math.floor(position/60000)} min watched</span></div>
+              <div className="wm"><span>{kind==='tv'?`S${season} · E${episode} · `:''}{watchedLabel(position)}</span></div>
             </Link>
             <button type="button"
               aria-label={`Remove ${title}${kind==='tv'?`, season ${season}, episode ${episode}`:''} from Continue Watching`}
