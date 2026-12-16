@@ -27,7 +27,7 @@ export default async function Page({ params, searchParams }) {
         <header className="test-stream-header">
           <div className="test-stream-eyebrow">STREAMING OPTIONS</div>
           <h1>{details.title || details.name || "Title"}</h1>
-          <p>Smart Play tries HDHub first, then other available streams.</p>
+          <p>Smart Play automatically selects the best available stream.</p>
           <Link className="btn glass test-stream-detail-button" href={`/apple-streams/${type}/${id}${type === "tv" && typeof query.season === "string" && typeof query.episode === "string" ? "?" + new URLSearchParams({season:query.season,episode:query.episode}).toString() : ""}`}>Safari / iPhone / iPad ↗</Link>
         </header>
         <TestStreamPlayer id={id} type={type} seasons={seasons}

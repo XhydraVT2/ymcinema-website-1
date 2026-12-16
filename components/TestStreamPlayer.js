@@ -382,7 +382,7 @@ export default function TestStreamPlayer({
     const readyRun = createSmartRun(order, Date.now(), preferHdHub);
     readyRun.pending = false;
     smartRunRef.current = readyRun;
-    setSmartStatus(preferHdHub && options[readyRun.index]?.preferred ? "Trying the best HDHub source…" : "Trying the best compatible source…");
+    setSmartStatus("Trying the best compatible source…");
     setSelected(readyRun.index);
   }
 
@@ -414,7 +414,7 @@ export default function TestStreamPlayer({
     const next = nextSmartIndex(run,index);
     if (next !== null) {
       setError("");
-      setSmartStatus(preferHdHub && !options[next]?.preferred ? "Trying a backup source…" : "Trying another compatible source…");
+      setSmartStatus("Trying another compatible source…");
       setSelected(next);
       return;
     }
@@ -2296,10 +2296,10 @@ export default function TestStreamPlayer({
               <span className="test-stream-source-play">▶</span>
 
               <span>
-                <strong>{item.label?.replace(/ · HLS test$/, "") || item.provider || `Stream ${i + 1}`}</strong>
+                <strong>{`Watch ${String(i + 1).padStart(2, "0")}`}</strong>
 
                 <small>
-                  {preferHdHub && item.preferred ? "HDHub · " : ""}{item.quality || "Unknown quality"} ·{" "}
+                  {item.quality || "Unknown quality"} ·{" "}
                   {item.format || "Unknown format"}
                   {applePlayback &&
                   (item.format === "HLS" ||
