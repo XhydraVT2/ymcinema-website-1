@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
-import {smartOrder,nextSmartWatch,readPreferredWatch,rememberWatch,resumeAcknowledged,SMART_RESUME_TIMEOUT_MS} from '../lib/ym-auth/smart-resume.mjs';
+import {smartOrder,nextSmartWatch,readPreferredWatch,rememberWatch,resumeAcknowledged,startupEvidence,SMART_RESUME_TIMEOUT_MS} from '../lib/ym-auth/smart-resume.mjs';
 import {durationCompatible} from '../lib/ym-auth/tv-position-test.mjs';
 import {VIEWER_PROFILE_KEY} from '../lib/ym-auth/viewer-profiles.mjs';
 
@@ -62,7 +62,7 @@ function harness({key='movie:42',origin='tv',position=3974000,duration=12146000}
     }
   };
   const respond=record=>({ok:true,json:async()=>({record})});
-  const context=vm.createContext({useRef,useState,useEffect,VIEWER_PROFILE_KEY,durationCompatible,resumeAcknowledged,
+  const context=vm.createContext({useRef,useState,useEffect,VIEWER_PROFILE_KEY,durationCompatible,resumeAcknowledged,startupEvidence,
     URLSearchParams,AbortSignal,crypto,Promise,console,window:eventTarget,document:{...eventTarget,visibilityState:'visible'},
     sessionStorage:{getItem:()=>JSON.stringify({profileId:profile})},setInterval:()=>123,clearInterval:()=>{},
     fetch:async(_url,opts)=>{
@@ -163,16 +163,94 @@ test('stop during pending preparation discards the stale async result',async()=>
   assert.equal(h.writes.length,0);
 });
 
-test('new titles preserve the existing default source, and explicit restart opts out',async()=>{
+test('new titles select Smart Play and explicit restart keeps zero as its target',async()=>{
   const h=harness({position:0});
   let hook=h.render();
-  const chosen=await hook.prepare(false,'cinevu',{select:(seconds)=>({provider:seconds>0?'vidzen':'cinevu',smart:seconds>0})});
-  assert.equal(chosen.provider,'cinevu');
-  assert.equal(chosen.smart,false);
+  const chosen=await hook.prepare(false,'cinevu',{select:()=>({provider:'vidzen',smart:true})});
+  assert.equal(chosen.provider,'vidzen');
+  assert.equal(chosen.smart,true);
+  assert.equal(chosen.mode,'play');
   assert.equal(chosen.seconds,0);
   const another=harness();
   hook=another.render();
   const restarted=await hook.prepare(true,'play4u',{smart:true});
   assert.equal(restarted.seconds,0);
-  assert.equal(restarted.smart,false);
+  assert.equal(restarted.smart,true);
+  assert.equal(restarted.mode,'play');
+  const fallback=await hook.prepare(true,'vidzen',{smart:true});
+  assert.equal(fallback.seconds,0);
+  assert.equal(fallback.mode,'play');
+  const manual=await hook.prepare(true,'play4u');
+  assert.equal(manual.smart,false);
+  assert.equal(manual.mode,null);
+});
+
+test('startup evidence must advance; repeated timestamps, seeks and large jumps do not qualify',()=>{
+  let sample=startupEvidence(null,0);
+  assert.equal(sample.confirmed,false);
+  sample=startupEvidence(sample.baseline,0);
+  assert.equal(sample.confirmed,false);
+  sample=startupEvidence(sample.baseline,0.4);
+  assert.equal(sample.confirmed,false);
+  sample=startupEvidence(sample.baseline,1.1);
+  assert.equal(sample.confirmed,true);
+  assert.equal(startupEvidence(0,150).confirmed,false);
+  assert.equal(startupEvidence(5,6,{discontinuity:true}).confirmed,false);
+  assert.equal(startupEvidence(null,5,{paused:true}).baseline,null);
+});
+
+test('Smart Play ignores an iframe load and static player status, then accepts a working fallback',async()=>{
+  const h=harness({position:0,origin:'website'});
+  let hook=h.render();
+  const first=await hook.prepare(false,'play4u',{smart:true});
+  assert.equal(first.mode,'play');
+  hook=h.render('play4u',true,1);
+  hook.onPlayerLoad();
+  h.message('https://play4u.org',{type:'PLAYER_EVENT',currentTime:0,duration:12146});
+  h.message('https://play4u.org',{type:'PLAYER_EVENT',currentTime:0,duration:12146});
+  h.message('https://play4u.org',{type:'PLAYER_EVENT',currentTime:0.25,duration:12146,paused:true});
+  assert.equal(h.results.length,0);
+  await hook.close();
+  assert.equal(h.writes.length,0);
+  const next=await hook.prepare(false,'vidzen',{smart:true});
+  assert.equal(next.mode,'play');
+  h.replaceFrame();
+  hook=h.render('vidzen',true,2);
+  h.message('https://vidzen.fun',{type:'timeupdate',currentTime:1,duration:12146});
+  assert.equal(h.results.length,0);
+  h.message('https://vidzen.fun',{type:'timeupdate',currentTime:2.2,duration:12146});
+  assert.equal(h.results.length,1);
+  assert.equal(h.results[0].state,'confirmed');
+  assert.equal(h.results[0].id,next.id);
+  h.message('https://vidzen.fun',{type:'pause',currentTime:35,duration:12146,paused:true});
+  await hook.close();
+  assert.equal(h.writes.length,1);
+  assert.equal(h.writes[0].position,35000);
+});
+
+test('failed explicit restart does not clobber an existing saved position',async()=>{
+  const h=harness();
+  let hook=h.render();
+  await hook.prepare(true,'play4u',{smart:true});
+  hook=h.render('play4u',true,1);
+  h.message('https://play4u.org',{type:'PLAYER_EVENT',currentTime:2,duration:12146,paused:true});
+  assert.equal(h.results.length,0);
+  await hook.close();
+  assert.equal(h.writes.length,0);
+  assert.equal((await hook.prepare(true,'vidzen',{smart:true})).seconds,0);
+});
+
+test('Watch 5 must not confirm a fresh start just from ready or a seek event',async()=>{
+  const h=harness({position:0,origin:'website'});
+  let hook=h.render();
+  await hook.prepare(false,'nxsha',{smart:true});
+  hook=h.render('nxsha',true,1);
+  const base={type:'nxsha:history',version:1,historyId:'ym:movie:42',sessionId:'sid',media:{type:'movie',id:42},capabilities:{progress:true,seek:true}};
+  h.message('https://nxsha.space',{...base,sequence:1,event:'ready'});
+  assert.equal(h.commands.at(-1).msg.currentTime,0);
+  h.message('https://nxsha.space',{...base,sequence:2,event:'seeked',playback:{currentTime:0,duration:12146}});
+  h.message('https://nxsha.space',{...base,sequence:3,event:'progress',playback:{currentTime:0,duration:12146}});
+  assert.equal(h.results.length,0);
+  h.message('https://nxsha.space',{...base,sequence:4,event:'progress',playback:{currentTime:1.5,duration:12146}});
+  assert.equal(h.results[0].state,'confirmed');
 });
