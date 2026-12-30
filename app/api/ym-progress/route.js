@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createHash } from 'node:crypto';
 import { getYmIdentity } from '../../../lib/ym-auth/admin';
 import { validProfileId } from '../../../lib/ym-auth/viewer-profiles.mjs';
+import { durationCompatible } from '../../../lib/ym-auth/tv-position-test.mjs';
 
 export const dynamic = 'force-dynamic';
 const reply = (data, status=200) => NextResponse.json(data,{status,headers:{'Cache-Control':'private, no-store'}});
@@ -61,6 +62,15 @@ export async function POST(req) {
       return reply({error:'Invalid progress'},400);
     const ctx=await access(req,b.profileId);
     if (!ctx) return reply({error:'Profile denied'},403);
+    // Protect a shared TV position from a web source containing a different cut.
+    // The existing versioned RPC still rejects any concurrent write.
+    const existing=await ctx.admin.from('ymcinema_tv_library').select('revision,deleted,payload')
+      .eq('profile_id',b.profileId).eq('record_type','progress').eq('record_key',b.key).maybeSingle();
+    if(existing.error)throw existing.error;
+    const previous=existing.data;
+    if(previous&&!previous.deleted&&previous.payload?.media?.syncOrigin==='tv'&&
+        previous.payload.duration>0&&!durationCompatible(previous.payload.duration,b.duration))
+      return reply({error:'Different video length. TV resume position protected.'},409);
     const [kind,id,season,episode]=b.key.split(':');
     const m=b.media||{};
     const media={id:Number(id),kind,title:trim(m.title,250)||'Untitled',overview:trim(m.overview,850),
