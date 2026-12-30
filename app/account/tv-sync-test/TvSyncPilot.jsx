@@ -45,7 +45,7 @@ export default function TvSyncPilot() {
   return <main className={styles.page}>
     <Link href="/account" className={styles.back}>← Account</Link>
     <header className={styles.header}><div><span className={styles.brand}>YMCINEMA</span><h1>TV sync test</h1>
-      <p>Verify resume positions and saved titles between your TV and website. This test is separate from normal watch history.</p></div>
+      <p>Verify resume positions and saved titles between your TV and website. Send a fresh TV snapshot before playing. The test is separate from normal watch history.</p></div>
       <button className={styles.primary} onClick={load} disabled={busy}>{busy?'Connecting…':'Test website sync'}</button></header>
     <div className={styles.panel}>
       <label htmlFor="test-profile">Website profile</label>
@@ -62,6 +62,10 @@ export default function TvSyncPilot() {
               <strong>{item.title}</strong>
               <small>{item.kind==='tv'?('S'+item.season+' · E'+item.episode):'Movie'} · {time(item.positionMs)} / {time(item.durationMs)}</small>
               <progress value={item.positionMs} max={item.durationMs}/>
+              <Link href={{pathname:'/account/tv-player-test',query:{profileId:profile,snapshotId:snapshot.snapshot_id,key:item.key}}}
+                className={styles.primary} style={{display:'block',padding:'11px 14px',borderRadius:9,color:'#fff',textDecoration:'none',fontWeight:700}}>
+                ▶ Watch — Test Player
+              </Link>
               <button disabled={busy} onClick={()=>action('reply',item.key)}>Send resume position back to TV</button>
             </article>)}
           </section>
