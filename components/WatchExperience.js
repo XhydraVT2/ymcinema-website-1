@@ -6,6 +6,7 @@ import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { usePlay4uResume, selectedProfile } from "../lib/ym-auth/usePlay4uResume";
 import { useYmPlaybackGate } from "../lib/ym-auth/useYmPlaybackGate";
+import { smartOrder, nextSmartWatch, SMART_RESUME_TIMEOUT_MS, WATCH_PROVIDERS, readPreferredWatch, rememberWatch } from "../lib/ym-auth/smart-resume.mjs";
 
 const names = Array.from({ length: 6 }, (_, i) => `Watch ${i + 1}`);
 function formatPlaybackTime(seconds){
@@ -57,6 +58,7 @@ export default function WatchExperience({
   const [accessError, setAccessError] = useState("");
   const gate = useYmPlaybackGate(() => {
     request.current++;
+    clearSmart();
     sync.close();
     setOpening(false);
     setStarted(false);
@@ -79,10 +81,15 @@ export default function WatchExperience({
   const [opening, setOpening] = useState(true);
   const starting = useRef(false);
   const request = useRef(0);
+  const manualChoice = useRef(false);
+  const smart = useRef(null);
+  const [smartStatus, setSmartStatus] = useState(null);
+  const [frameRevision, setFrameRevision] = useState(0);
+  const activeSessionId = useRef(null);
   const progressKey = type === "tv" ? `tv:${movieId}:${season}:${episode}` : `movie:${movieId}`;
   const supportsSync = (i) => !diagnosticMode() && [0,2,3,4,5].includes(i);
-  const providerFor = (i) => ({0:"play4u",2:"cinezo",3:"vidzen",4:"nxsha",5:"vidrift"})[i] || "play4u";
-  const sync = usePlay4uResume({key:progressKey,media,active:started && supportsSync(selected),frame:playerFrame,provider:providerFor(selected)});
+  const providerFor = (i) => WATCH_PROVIDERS[i];
+  const sync = usePlay4uResume({key:progressKey,media,active:started && supportsSync(selected) && !opening,frame:playerFrame,provider:providerFor(selected),attemptId:frameRevision,onResult:handleResult});
 
   useEffect(() => {
     request.current++;
@@ -90,7 +97,7 @@ export default function WatchExperience({
     setEpisode(initialEpisode);
     setStarted(false);
     setLoading(false);
-    return () => { request.current++; };
+    return () => { request.current++; smart.current=null; activeSessionId.current=null; sync.close(); };
   }, [movieId, initialSeason, initialEpisode]);
 
   useEffect(()=>{
@@ -111,6 +118,7 @@ export default function WatchExperience({
 
   const updateEpisode = (s, e) => {
     request.current++;
+    clearSmart();
     sync.close();
     gate.end();
     const nextSeason = Math.min(seasons, Math.max(1, Number(s) || 1));
@@ -188,24 +196,119 @@ export default function WatchExperience({
     : selected===4 && typeof window!=="undefined" ? `${baseUrl}&${new URLSearchParams({history:"1",parent_origin:window.location.origin,history_id:`ym:${progressKey}`})}`
     : baseUrl;
 
+  function clearSmart() {
+    smart.current = null;
+    setSmartStatus(null);
+  }
+
+  function loadAttempt(i, prepared, fromStart=false) {
+    const seconds=prepared?.seconds || 0;
+    activeSessionId.current=prepared?.id ?? null;
+    setSelected(i);
+    setPlayFrom((i===0 || i===3) && (fromStart || seconds>0) ? seconds : -1);
+    setFrameRevision(n=>n+1);
+    setStarted(true);
+    setLoading(true);
+  }
+
+  function handleResult(event) {
+    // The hook validates origin, frame, title, episode, profile and timeline.
+    if(event.id!==activeSessionId.current || event.key!==progressKey || event.profileId!==selectedProfile())return;
+    const i=WATCH_PROVIDERS.indexOf(event.provider);
+    if(event.state==="confirmed"){
+      try { rememberWatch(window.localStorage,event.profileId,event.key,i); } catch {}
+    }
+    const cycle=smart.current;
+    if(!cycle || cycle.id!==event.id || cycle.switching || cycle.profileId!==event.profileId)return;
+    if(event.state==="confirmed"){
+      smart.current=null;
+      setSmartStatus({phase:"confirmed",target:event.position,source:i});
+    }else if(event.state==="failed"){
+      void advanceSmart(cycle,event.reason);
+    }
+  }
+
+  async function advanceSmart(cycle,reason) {
+    if(smart.current!==cycle || cycle.switching)return;
+    if(cycle.profileId!==selectedProfile()){stopWatch();return;}
+    const next=nextSmartWatch(cycle);
+    if(next===null){
+      smart.current=null;
+      setSmartStatus({phase:"exhausted",target:cycle.target,reason});
+      setLoading(false);
+      return;
+    }
+    cycle.switching=true;
+    const attempt=++request.current;
+    setOpening(true);
+    setSmartStatus({phase:"switching",target:cycle.target,source:next});
+    // Close the failed attempt before requesting another. Unacknowledged
+    // resume attempts have no writable progress, even during page navigation.
+    sync.close();
+    const prepared=await sync.prepare(false,providerFor(next),{smart:true});
+    if(attempt!==request.current || smart.current!==cycle)return;
+    if(!prepared.ok || !prepared.smart || cycle.profileId!==selectedProfile()){
+      smart.current=null;
+      activeSessionId.current=null;
+      sync.close();
+      gate.end();
+      setStarted(false);
+      setOpening(false);
+      setLoading(false);
+      setSmartStatus({phase:"interrupted",target:cycle.target});
+      return;
+    }
+    cycle.index++;
+    cycle.id=prepared.id;
+    cycle.target=prepared.seconds;
+    cycle.switching=false;
+    loadAttempt(next,prepared);
+    setSmartStatus({phase:"trying",target:cycle.target,source:next,index:cycle.index,total:cycle.order.length});
+    setOpening(false);
+  }
+
+  useEffect(()=>{
+    if(!started || opening || smartStatus?.phase!=="trying")return;
+    const cycle=smart.current;
+    if(!cycle)return;
+    // Frame load alone is not success. Wait for a validated resume position.
+    // Only spend the timeout while the viewer's tab is visible.
+    let visibleMs=0;
+    const timer=setInterval(()=>{
+      if(smart.current!==cycle || cycle.switching)return;
+      if(document.visibilityState==="visible")visibleMs+=1000;
+      if(visibleMs>=SMART_RESUME_TIMEOUT_MS){clearInterval(timer);void advanceSmart(cycle,"timeout");}
+    },1000);
+    return ()=>clearInterval(timer);
+  },[started,opening,frameRevision,smartStatus?.phase]);
+
   async function choose(i) {
-    if (i === selected || opening || (sources[i].requiresImdb && !validImdb)) return;
-    if (started && supportsSync(selected)) sync.close();
-    if (started && supportsSync(i)) {
+    if (opening || (sources[i].requiresImdb && !validImdb)) return;
+    manualChoice.current=true;
+    clearSmart();
+    if(i===selected)return;
+    if (!started) { setPlayFrom(-1); setSelected(i); return; }
+    sync.close();
+    if (supportsSync(i)) {
       const attempt = ++request.current;
       setOpening(true);
-      const start = await sync.prepare(false,providerFor(i));
-      if (attempt !== request.current) { setOpening(false); return; }
-      setPlayFrom((i===0 || i===3) && start>0 ? start : -1);
+      const prepared = await sync.prepare(false,providerFor(i));
+      if (attempt !== request.current) return;
+      if(prepared.cancelled || (prepared.profileId && prepared.profileId!==selectedProfile())){
+        stopWatch();
+        return;
+      }
+      loadAttempt(i,prepared);
       setOpening(false);
-    } else setPlayFrom(-1);
-    setSelected(i);
-    if (started) setLoading(true);
+    } else {
+      loadAttempt(i,null);
+    }
   }
 
   async function beginWatch(fromStart = false) {
     if (starting.current) return;
     starting.current=true;
+    clearSmart();
     setAccessError("");
     setOpening(true);
     const attempt = ++request.current;
@@ -216,11 +319,36 @@ export default function WatchExperience({
         setAccessError(result.error);
         return;
       }
-      const start = supportsSync(selected) ? await sync.prepare(fromStart,providerFor(selected)) : 0;
-      if (attempt !== request.current) { sync.close();return; }
-      setPlayFrom((selected===0 || selected===3) && (fromStart || start>0) ? start : -1);
-      setStarted(true);
-      setLoading(true);
+      let i=selected,order=null,prepared=null;
+      const allowSmart=!fromStart && !manualChoice.current && !diagnosticMode();
+      if(allowSmart){
+        // Query the exact movie/episode first. Only saved titles use Smart Resume.
+        prepared=await sync.prepare(false,providerFor(selected),{
+          select:(seconds,profileId)=>{
+            if(seconds>0){
+              let preferred=null;
+              try { preferred=readPreferredWatch(window.localStorage,profileId,progressKey); } catch {}
+              order=smartOrder(validImdb,preferred);
+              i=order[0];
+              return {provider:providerFor(i),smart:true};
+            }
+            return {provider:providerFor(i),smart:false};
+          }
+        });
+      }else if(supportsSync(selected)){
+        prepared=await sync.prepare(fromStart,providerFor(selected));
+      }
+      if (attempt !== request.current) return;
+      if(prepared?.cancelled || (prepared?.profileId && prepared.profileId!==selectedProfile())){
+        gate.end();
+        setAccessError("Viewer profile changed. Please try again.");
+        return;
+      }
+      if(prepared?.smart && order?.length){
+        smart.current={order,index:0,id:prepared.id,profileId:prepared.profileId,target:prepared.seconds,switching:false};
+        setSmartStatus({phase:"trying",target:prepared.seconds,source:i,index:0,total:order.length});
+      }
+      loadAttempt(i,prepared,fromStart);
     } catch {
       if(attempt===request.current)setAccessError("Could not start playback. Please try again.");
     } finally {
@@ -267,6 +395,8 @@ export default function WatchExperience({
 
   function stopWatch() {
     request.current++;
+    clearSmart();
+    activeSessionId.current=null;
     sync.close();
     gate.end();
     setStarted(false);
@@ -289,6 +419,14 @@ export default function WatchExperience({
             {accessError} <a href="/account">My Account</a>
           </p>
         )}
+
+        {smartStatus && <p role="status" aria-live="polite" style={{margin:"12px 0",color:"#e7e1e9"}}>
+          {smartStatus.phase==="trying" && `Smart Resume · ${names[smartStatus.source]} (${smartStatus.index+1}/${smartStatus.total}) · Checking ${formatPlaybackTime(smartStatus.target)}`}
+          {smartStatus.phase==="switching" && `Trying ${names[smartStatus.source]} at your saved position…`}
+          {smartStatus.phase==="confirmed" && `Resumed at ${formatPlaybackTime(smartStatus.target)} · ${names[smartStatus.source]}`}
+          {smartStatus.phase==="exhausted" && `No source confirmed the resume position. Your saved time (${formatPlaybackTime(smartStatus.target)}) is protected. Choose a Watch source and seek manually if needed.`}
+          {smartStatus.phase==="interrupted" && "Could not refresh your saved position. Try Resume again."}
+        </p>}
 
         {type === "tv" && (
           <div className="watch-episode-controls">
@@ -325,45 +463,55 @@ export default function WatchExperience({
             aria-label={`Play ${title} using ${names[selected]}`}
             onClick={() => beginWatch(false)}
           >
-            <PlayIcon /> {opening ? "Preparing…" : selected===0 && sync.resume>0 ? `Resume at ${formatPlaybackTime(sync.resume)}` : `Play ${names[selected]}`}
+            <PlayIcon /> {opening ? "Preparing…" : sync.resume>0 && !manualChoice.current ? `Resume at ${formatPlaybackTime(sync.resume)}` : `Play ${names[selected]}`}
           </button>
-          {supportsSync(selected) && sync.resume>0 && <button type="button" disabled={opening} className="watch-close" onClick={()=>beginWatch(true)}>Start from beginning</button>}
+          {!diagnosticMode() && sync.resume>0 && <button type="button" disabled={opening} className="watch-close" onClick={()=>beginWatch(true)}>Start from beginning</button>}
           {selected===2 && sync.resume>0 && <p>Saved at {formatPlaybackTime(sync.resume)}. Seek there manually in Watch 3.</p>}
           {supportsSync(selected) && sync.notice && <p role="status">{sync.notice}</p>}
           </div>
         ) : (
           <>
             <div className="watch-player-box" aria-label={`${title} player`}>
-              {loading && (
+              {(loading || opening) && (
                 <div className="watch-loading">
-                  Connecting to {names[selected]}…
+                  Connecting to {names[smartStatus?.phase==="switching" ? smartStatus.source : selected]}…
                 </div>
               )}
 
-              <iframe
+              {!opening && <iframe
                 ref={playerFrame}
-                key={url}
+                key={frameRevision+":"+url}
                 src={url}
                 title={names[selected]}
                 allowFullScreen
                 allow="autoplay; encrypted-media; picture-in-picture; fullscreen; clipboard-write 'none'; web-share 'none'"
                 referrerPolicy="no-referrer"
-                onLoad={() => { setLoading(false); sync.onPlayerLoad(); }}
+                onLoad={(event) => { if(event.currentTarget!==playerFrame.current)return;setLoading(false);sync.onPlayerLoad(); }}
+                onError={(event) => {
+                  if(event.currentTarget!==playerFrame.current)return;
+                  setLoading(false);
+                  const cycle=smart.current;
+                  if(cycle)void advanceSmart(cycle,"iframe-error");
+                }}
                 {...(source.sandbox
                   ? {
                       sandbox:
                         "allow-scripts allow-same-origin allow-presentation"
                     }
                   : {})}
-              />
-{source.maskShare && <div aria-hidden="true" style={{position:"absolute",top:12,right:8,width:52,height:50,background:"#000",zIndex:3,pointerEvents:"auto"}} />}
+              />}
+{!opening && source.maskShare && <div aria-hidden="true" style={{position:"absolute",top:12,right:8,width:52,height:50,background:"#000",zIndex:3,pointerEvents:"auto"}} />}
             </div>
 
             <div className="watch-controls">
               <button className="watch-close" onClick={stopWatch}>
                 ■ Stop playback
               </button>
-              <span>Having trouble? Try another Watch source.</span>
+              {smartStatus?.phase==="trying" && <>
+                <button type="button" className="watch-close" onClick={()=>{const cycle=smart.current;if(cycle)void advanceSmart(cycle,"manual-next");}}>Try next source</button>
+                <button type="button" className="watch-close" onClick={()=>{manualChoice.current=true;clearSmart();}}>Keep this source</button>
+              </>}
+              <span>Having trouble? Choose another Watch source.</span>
             </div>
             {cinevuTest && selected===1 && <details open style={{marginTop:14,padding:14,border:"1px solid #ffffff30",borderRadius:10,background:"#17171e"}}>
               <summary>Cinevu timestamp diagnostic — {cinevuCount} messages</summary>
@@ -372,8 +520,8 @@ export default function WatchExperience({
               <button type="button" className="watch-close" onClick={()=>{navigator.clipboard?.writeText(JSON.stringify({count:cinevuCount,events:cinevuEvents},null,2)).catch(()=>{});}}>Copy results</button>
               <button type="button" className="watch-close" onClick={()=>{setCinevuEvents([]);setCinevuCount(0);}}>Clear</button>
             </details>}
-            {supportsSync(selected) && sync.notice && <p role="status">{sync.notice}</p>}
-            {[3,4,5].includes(selected) && sync.manualTarget>0 && <p role="status">Resuming at {formatPlaybackTime(sync.manualTarget)}. If the player does not jump there, seek to this time manually. Your saved progress is protected.</p>}
+            {supportsSync(selected) && sync.notice && smartStatus?.phase!=="switching" && <p role="status">{sync.notice}</p>}
+            {smartStatus?.phase!=="trying" && smartStatus?.phase!=="switching" && [0,3,4,5].includes(selected) && sync.manualTarget>0 && !sync.notice && <p role="status">Resuming at {formatPlaybackTime(sync.manualTarget)}. If the player does not jump there, seek to this time manually. Your saved progress is protected.</p>}
             {selected===2 && sync.manualTarget>0 && <p role="status">Resume at {formatPlaybackTime(sync.manualTarget)} in the player. Your saved progress is protected until you reach that position.</p>}
           </>
         )}
